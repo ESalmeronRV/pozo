@@ -162,8 +162,8 @@ test('la victoria consume el sello, guarda lo recogido y cuenta una sola vez', (
 
 test('la vuelta nueva borra niveles y minerales, conserva lo demás y no admite descensos ni confirmaciones viejas', () => {
   const save = parseSave(JSON.stringify({ relics: all, sealed: true, best: 800, lastDay: '2026-12-23', minerals: [9], levels: { pick: 4 } }));
-  assert.ok(newRound(save, 0));
-  assert.ok(!newRound(save, 0));
+  assert.ok(newRound(save, 0, 'breath'));
+  assert.ok(!newRound(save, 0, 'breaker'));
   assert.deepEqual([save.round, save.sealed, save.minerals[0], save.levels.pick], [1, false, 0, 5]);
   assert.deepEqual([save.best, save.relics.length, save.lastDay, completedRounds(save)], [800, 15, '2026-12-23', 1]);
   assert.ok(!recordRun(save, [50], [50], 900, [], { round: 0, won: true }));
@@ -175,13 +175,13 @@ test('el casco gana una raya por descenso y otra al sellar, y las conserva en la
   startRun(save, '2026-12-23');
   assert.equal(helmetMarks(save), 1);
   recordRun(save, [], [], DOOR, [], { round: 0, won: true });
-  newRound(save, 0);
+  assert.ok(newRound(save, 0, 'breath'));
   assert.equal(helmetMarks(parseSave(JSON.stringify(save))), 2);
 });
 
 test('la protección contra confirmaciones viejas sigue pasada la vuelta 99', () => {
   const save = parseSave(JSON.stringify({ relics: all, sealed: true, round: 99 }));
-  assert.ok(newRound(save, 99));
+  assert.ok(newRound(save, 99, 'breath'));
   assert.equal(parseSave(JSON.stringify(save)).round, 100);
 });
 
@@ -214,7 +214,7 @@ test('cada vuelta tiene su tope y su nivel inicial, sin quitar nada a las partid
   const old = rich({ sealed: true, levels: { pick: 30 } });
   assert.ok(!buy(old, 'pick'));
   assert.deepEqual([old.levels.pick, old.sealed, parseSave(JSON.stringify(old)).levels.pick], [30, true, 30]);
-  assert.ok(newRound(old, 0));
+  assert.ok(newRound(old, 0, 'breath'));
   assert.equal(old.levels.pick, 5);
   assert.ok(rich({ seal: true, levels: { pick: 30 } }).seal);
 });

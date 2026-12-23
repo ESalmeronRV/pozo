@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="">
-<title>POZO</title>
+<title>EL POZO</title>
 <link rel="icon" href="data:,">
 <link rel="preload" href="src/font/tiny5.woff" as="font" type="font/woff" crossorigin>
 <style>
@@ -34,6 +34,9 @@
   #menu.arrive { animation: arrive .4s steps(8); }
   @keyframes arrive { from { opacity: 0; } }
   h1 { margin: 0 0 8px; font-size: 48px; line-height: 48px; font-weight: 400; letter-spacing: 12px; text-indent: 12px; color: var(--yellow); text-shadow: 0 6px 0 var(--earth2), 0 8px 0 var(--void); }
+  /* Con el menú estrecho, «EL POZO» baja de tamaño para caber en una línea entre los faroles. */
+  #menu { container-type: inline-size; }
+  @container (max-width: 398px) { h1 { font-size: 32px; letter-spacing: 6px; text-indent: 6px; text-shadow: 0 4px 0 var(--earth2), 0 6px 0 var(--void); } }
   /* 280 px sin contar el borde, para que cada píxel mida 2; cabe a 320 px incluso con barra de scroll. */
   #title { display: block; box-sizing: content-box; width: 280px; margin: 0 auto 12px; border: 2px solid var(--void); box-shadow: 0 0 0 2px var(--earth4); }
   p { margin: 10px 0; color: var(--muted); }
@@ -57,6 +60,23 @@
   button:focus-visible { outline: 4px solid var(--yellow); outline-offset: 4px; }
   #start { margin: 12px 0 16px; }
   #start:enabled { background: var(--yellow); color: var(--void); font-size: 32px; line-height: 32px; box-shadow: inset 0 2px 0 var(--lava4), inset 0 -6px 0 var(--lava3), 0 0 0 2px var(--earth4); }
+  /* Montacargas y dones. */
+  /* Más bajo y apagado que «Descender». El interruptor dice su estado por la posición y la palabra, no solo por el color. */
+  #lift { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 8px; width: calc(100% - 4px); min-height: 44px; margin: -4px 2px 18px; padding: 4px 6px 6px; text-align: left; line-height: 18px; background: var(--night); }
+  #lift[hidden] { display: none; }
+  #lift img, .gift img, #owned img { width: 28px; height: 28px; }
+  #lift b { display: flex; align-items: center; gap: 4px; width: 50px; height: 24px; padding: 0 4px; font-weight: 400; background: var(--void); border: 2px solid var(--edge); color: var(--muted); }
+  #lift b::before { content: ''; flex: none; width: 12px; height: 16px; background: var(--edge); }
+  #lift[aria-pressed="true"] { box-shadow: inset 0 2px 0 var(--edge), inset 0 -4px 0 var(--void), 0 0 0 2px var(--mint); }
+  #lift[aria-pressed="true"] b { flex-direction: row-reverse; justify-content: flex-start; background: var(--mint); border-color: var(--mint); color: var(--void); }
+  #lift[aria-pressed="true"] b::before { background: var(--void); }
+  #owned { margin: 0 2px 22px; padding: 8px; background: var(--void); border: 2px solid var(--earth4); text-align: left; }
+  #owned[hidden] { display: none; }
+  #owned h2 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 400; color: var(--mint); }
+  #owned ul { margin: 0; padding: 0; list-style: none; }
+  #owned li { display: grid; grid-template-columns: 36px 1fr; column-gap: 8px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 2px solid var(--night); color: var(--muted); }
+  .slot.gift { grid-row: span 2; align-self: start; display: grid; place-items: center; width: 36px; height: 36px; background: var(--night); border: 2px solid var(--edge); }
+  #owned .name, #gifts .name { display: block; color: var(--yellow); }
   /* Reto diario: tarjeta aparte en turquesa, para no competir con el amarillo de «Descender». */
   #daily { display: grid; gap: 8px; margin: 0 2px 22px; padding: 8px; background: var(--void); border: 2px solid var(--teal); box-shadow: 0 0 0 2px var(--void), 0 0 0 4px var(--tealDark); }
   #daily p { margin: 0; }
@@ -142,7 +162,7 @@
   #goal.forged h2 { color: var(--yellow); }
   #goal.forged .badge { background: var(--yellow); border-color: var(--yellow); color: var(--void); }
   /* Otra vuelta: lo que se gana en amarillo y primero, lo que se pierde en rojo, lo que se queda en verde, y el «sí» aparte. */
-  #again { width: calc(100% - 16px); max-width: 300px; padding: 10px; background: var(--night); color: var(--white); border: 2px solid var(--edge); text-align: center; }
+  #again { width: calc(100% - 16px); max-width: 300px; padding: 10px; background: var(--night); color: var(--white); border: 2px solid var(--edge); text-align: center; scrollbar-color: var(--edge) var(--night); }
   #again::backdrop { background: var(--void); opacity: .85; }
   #again h2 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 400; }
   #again p { margin: 0 0 8px; }
@@ -156,6 +176,37 @@
   #again .keep h2 { color: var(--mint); }
   #again ul { margin: 2px 0 0; padding-left: 18px; }
   #again li { list-style: square; }
+  /* El don es el premio: tarjetas con icono. El radio cubre la tarjeta entera, invisible pero enfocable. */
+  #gifts, #heir { margin: 0 0 12px; padding: 0; border: 0; min-width: 0; text-align: left; }
+  #gifts[hidden], #heir[hidden] { display: none; }
+  #gifts legend, #heir legend { width: 100%; padding: 0; text-align: center; color: var(--yellow); }
+  #gifts legend::before, #gifts legend::after { content: ''; display: inline-block; width: 10px; height: 10px; margin: 0 6px; background: var(--twinkle) 0 0 / 10px; image-rendering: pixelated; }
+  #gifts label, #heir label { position: relative; display: grid; align-items: center; column-gap: 8px; background: var(--void); border: 2px solid var(--edge); cursor: pointer; }
+  #gifts input, #heir input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  #gifts label { grid-template-columns: 36px 1fr 22px; row-gap: 4px; margin: 10px 4px 0; padding: 6px; }
+  #gifts .slot.gift { grid-row: auto; align-self: center; }
+  #gifts .text { grid-column: 1 / -1; line-height: 18px; color: var(--muted); }
+  /* La casilla vacía o con la marca: elegido o no, sin depender del color. */
+  .check { width: 22px; height: 22px; background: var(--night); border: 2px solid var(--edge); }
+  #gifts label:has(:checked), #heir label:has(:checked) { background: var(--earth1); border-color: var(--yellow); box-shadow: 0 0 0 2px var(--yellow); }
+  #gifts label:has(:checked) .check { background: var(--check) center / 18px no-repeat var(--void); border-color: var(--yellow); image-rendering: pixelated; }
+  #gifts label:has(:checked) .slot.gift { background: var(--earth3); border-color: var(--yellow); box-shadow: inset 0 0 0 2px var(--void); }
+  #gifts label:has(:checked) .text { color: var(--white); }
+  #gifts label:has(:checked) .slot img { animation: hop .3s steps(1); }
+  @keyframes hop { 0% { transform: translateY(-4px); } 66% { transform: translateY(-2px); } }
+  #gifts label:has(:focus-visible), #heir label:has(:focus-visible) { outline: 4px dashed var(--white); outline-offset: 4px; }
+  #gifts label { animation: prize .24s steps(3) backwards; }
+  #gifts label:nth-child(2) { animation-delay: .12s; }
+  #gifts label:nth-child(3) { animation-delay: .24s; }
+  @keyframes prize { from { opacity: 0; transform: translateY(6px); } }
+  @media (prefers-reduced-motion: reduce) { #gifts label, #gifts label:has(:checked) .slot img { animation: none; } }
+  /* Herencia: las ocho piezas con su icono. */
+  #heir p { margin: 0; text-align: center; }
+  #heir p[hidden] { display: none; }
+  #heir div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 4px 0; }
+  #heir label { grid-template-columns: 20px 1fr; min-height: 44px; padding: 4px 6px; }
+  #heir img { width: 20px; }
+  #heir label:has(:checked)::after { content: ''; position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; background: var(--check) 0 0 / 18px; image-rendering: pixelated; }
   #again form { display: grid; gap: 12px; padding: 2px; }
   #again button { min-height: 44px; }
   #again [value="yes"]:enabled { background: var(--void); color: var(--red); box-shadow: 0 0 0 2px var(--red); }
@@ -188,13 +239,14 @@
   </div>
   <canvas></canvas>
   <section id="menu" tabindex="-1" aria-label="Menú">
-    <h1>POZO</h1>
+    <h1>EL POZO</h1>
     <canvas id="title" width="140" height="90" role="img" aria-label="La boca del pozo y las cinco zonas que hay debajo"></canvas>
     <p id="summary"></p>
     <p id="omen" hidden></p>
     <p id="warning" role="alert"></p>
     <ul id="inventory" aria-label="Minerales"></ul>
     <button id="start"></button>
+    <button type="button" id="lift" aria-pressed="false" hidden><img alt=""><span>Montacargas: empezar a 200 m</span> <b aria-hidden="true"></b></button>
     <section id="daily" aria-label="Reto diario">
       <button type="button" id="challenge"><img alt=""><span></span></button>
       <!-- Los .sr completan la frase que se anuncia al volver del reto. -->
@@ -212,6 +264,7 @@
       <p id="gain"></p>
       <button type="button" id="restart">Empezar otra vuelta</button>
     </section>
+    <section id="owned" aria-label="Dones" hidden><h2>Dones</h2><ul></ul></section>
     <div id="shop"></div>
     <details id="journal"><summary>Diario</summary><ul id="perks" aria-label="Ventajas"></ul><ol></ol></details>
     <p id="help">Muévete con ◀ ▶ y mantén ▲ para el jetpack, que gasta aire: con el teclado o tocando esas zonas de la pantalla. Quédate sobre una veta o una reliquia para picarla. A los enemigos solo se les vence cayendo encima.</p>
@@ -219,6 +272,8 @@
   <button type="button" id="ending" hidden><canvas width="140" height="120" aria-hidden="true"></canvas><span></span><small>Toca o pulsa una tecla</small></button>
   <dialog id="again" aria-label="Empezar otra vuelta">
     <p></p>
+    <fieldset id="gifts"><legend>Elige un don, para siempre</legend><div></div></fieldset>
+    <fieldset id="heir" hidden><legend>Herencia: conserva su nivel</legend><p>Elige una pieza</p><div></div></fieldset>
     <p id="won"></p>
     <div class="lose">
       <h2>Pierdes</h2>
@@ -227,7 +282,7 @@
     </div>
     <div class="keep">
       <h2>Conservas</h2>
-      <ul><li>El récord</li><li>Las reliquias y sus ventajas</li><li>Las rayas del casco</li><li>El límite diario</li></ul>
+      <ul><li>El récord</li><li>Las reliquias y sus ventajas</li><li>Las rayas del casco</li><li>Los dones</li><li>El límite diario</li></ul>
     </div>
     <form method="dialog">
       <button value="no" autofocus>Cancelar</button>

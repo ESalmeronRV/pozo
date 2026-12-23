@@ -1,4 +1,4 @@
-import { UPGRADES, STOCK, WILD, cost } from './game.js';
+import { UPGRADES, GIFTS, STOCK, WILD, cost } from './game.js';
 import { RELICS } from './lore.js';
 
 const KEY = 'pozo';
@@ -11,9 +11,16 @@ const relicList = list => RELICS.flatMap((_, i) => (Array.isArray(list) && list.
 // Cada vuelta empieza con el equipo más alto y deja subirlo más.
 export const startLevel = round => 5 * round;
 export const levelCap = round => 15 + startLevel(round);
-// Los niveles que se pierden al cerrar la vuelta: los de regalo con que empezó no cuentan.
-export const lostLevels = ({ levels, round }) =>
-  Object.values(levels).reduce((total, level) => total + Math.max(0, level - startLevel(round)), 0);
+// Los niveles que se pierden al cerrar la vuelta: los de regalo con que empezó no cuentan, ni la pieza heredada.
+export const lostLevels = ({ levels, round }, heir) =>
+  Object.entries(levels).reduce((total, [id, level]) => total + (id === heir ? 0 : Math.max(0, level - startLevel(round))), 0);
+
+// Los dones que se ofrecen al cerrar la vuelta. Salen solo de la vuelta y de los que ya se tienen,
+// así que cancelar, recargar o seguir jugando no los cambia.
+export function giftOffer({ gifts, round }) {
+  const left = Object.keys(GIFTS).filter(id => !gifts.includes(id));
+  return Array.from({ length: Math.min(3, left.length) }, (_, i) => left[(round + i) % left.length]);
+}
 
 export function parseSave(raw) {
   let data;
@@ -30,6 +37,9 @@ export function parseSave(raw) {
     round: count(data.round), // vuelta en curso, 0 la primera
     seal: complete && !sealed && data.seal === true, // forjado y sin usar
     sealed, // puerta cerrada en esta vuelta
+    gifts: complete ? Object.keys(GIFTS).filter(id => Array.isArray(data.gifts) && data.gifts.includes(id)) : [],
+    lift: data.lift === true, // la última elección del montacargas
+    heir: Object.hasOwn(UPGRADES, data.heir) ? data.heir : '', // la última pieza heredada
     open: data.open === true, // el Devorador ya cayó en esta vuelta
     slain: count(data.slain), // cuántas veces, contando todas las vueltas
     lastDay: validDay(data.lastDay),
@@ -139,12 +149,20 @@ export function forgeSeal(save) {
 }
 
 // `round` es la vuelta que se veía al confirmar: una confirmación vieja de otra pestaña no reinicia.
-export function newRound(save, round) {
+// `gift` es el don elegido (obligatorio si se ofrece alguno) y `heir`, la pieza que hereda su nivel.
+export function newRound(save, round, gift, heir) {
   if (!save.sealed || save.round !== round) return false;
-  save.round++;
-  save.sealed = save.open = false;
-  save.minerals = stock();
-  save.levels = parseSave(JSON.stringify({ round: save.round })).levels;
+  const offer = giftOffer(save);
+  if (offer.length && !offer.includes(gift)) return false;
+  const gifts = offer.length ? [...save.gifts, gift] : save.gifts;
+  const inherits = gifts.includes('heir');
+  if (inherits && !Object.hasOwn(UPGRADES, heir)) return false;
+  const levels = parseSave(JSON.stringify({ round: round + 1 })).levels;
+  if (inherits) {
+    levels[heir] = Math.max(levels[heir], save.levels[heir]);
+    save.heir = heir;
+  }
+  Object.assign(save, { gifts, levels, round: round + 1, sealed: false, open: false, minerals: stock() });
   return true;
 }
 

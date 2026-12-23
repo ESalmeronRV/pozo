@@ -820,6 +820,34 @@ export const UPGRADE_ICONS = {
   basket: sprite(['...kkkk...', '..k....k..', '.k.kk...k.', '.kkcckyyk.', 'kkkkkkkkkk', 'kYeYeYeYek', 'keYeYeYeYk', '.kYeYeYek.', '.keYeYeYk.', '..kkkkkk..']),
 };
 
+// --- Dones (14x14), con las claves de GIFTS. Cada uno tiene su silueta. ---
+export const GIFT_ICONS = {
+  breath: sprite([ // burbuja con alas que vuelve a subir
+    '..............', '......kk......', '.....kyyk.....', 'kk..kyyyyk..kk', 'kwk..kyyk..kwk', 'kwwk.kkkk.kwwk', 'kQwwkcccckwwQk',
+    '.kQkcwwccckQk.', '..kkcwcccckk..', '...kccccTTk...', '....kTTTTk....', '.....kkkk.....', '..............', '..............',
+  ]),
+  breaker: sprite([ // coraza partida por un rayo
+    '..............', '.kkkkkkyykkkk.', 'kQQQQQkyykQQQk', 'kQwqqkyykqqqzk', 'kQwqkyykqqqqzk', 'kQqqkyyyykqqzk', 'kQqqqkkyykqqzk',
+    '.kqqqqkyykqzk.', '.kqqqkyykqqzk.', '..kqqkykqqzk..', '...kqkykqzk...', '....kkkkzk....', '......kk......', '..............',
+  ]),
+  anchor: sprite([
+    '.....kkkk.....', '....kQkkQk....', '....kQkkQk....', '.....kQQk.....', '..kkkkQQkkkk..', '..kQQQQQQQzk..', '..kkkkQqkkkk..',
+    '.....kQqk.....', 'kk...kQqk...kk', 'kQk..kQqk..kzk', 'kQQk.kQqk.kzzk', '.kQqkkQqkkqzk.', '..kqqQQqqqzk..', '...kkkkkkkk...',
+  ]),
+  lift: sprite([ // jaula colgada de su polea
+    '.....kkkk.....', '....kQqqzk....', '....kQkkzk....', '.....kkkk.....', '......kk......', '.kkkkkkkkkkkk.', '.kyYYYYYYYYYk.',
+    '.kQ.q.qq.q.Qk.', '.kQ.q.yy.q.Qk.', '.kQ.q.yy.q.Qk.', '.kQ.q.qq.q.Qk.', '.kyYYYYYYYYYk.', '.kYYYYYYYYYYk.', '.kkkkkkkkkkkk.',
+  ]),
+  heir: sprite([ // arcón
+    '......w.......', '.....wyw...w..', '......w.......', '..kkkkkkkkkk..', '.kYeeeyyeeeYk.', 'kYeeeeyyeeeeYk', 'kyyyyyyyyyyyyk',
+    'kkkkkkyykkkkkk', 'kYeeekllkeeeYk', 'kYeeekykkeeeYk', 'kYeeeekkeeeeYk', 'kyyyyyyyyyyyyk', 'kbbbbbbbbbbbbk', '.kkkkkkkkkkkk.',
+  ]),
+};
+// El Ancla en pequeño, sobre el minero, cuando un agujero negro no puede con él.
+export const ANCHOR_MARK = sprite(['..kkk..', '..kQk..', '.kkQkk.', '.kQQQk.', 'kkkQkkk', 'kQkQkQk', 'kQQQQQk', '.kkkkk.']);
+// Marca del don elegido: se distingue sin mirar el color.
+export const ICON_CHECK = sprite(['.......kk', '......kyk', '.....kyyk', 'kk..kyyk.', 'kyk.kyk..', 'kyykyyk..', '.kyyyk...', '..kyk....', '...k.....']);
+
 // En la tienda, una mejora en el tope de la vuelta: la flecha que da contra el techo.
 export const ICON_CAP = sprite(['yyyyyyyy', 'YYYYYYYY', '........', '...gg...', '..gggg..', '.gggggg.', '...gg...', '...gg...']);
 

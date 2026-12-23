@@ -1,6 +1,6 @@
 // Música, ambiente y efectos de POZO, sintetizados con Web Audio: no hay archivos de sonido.
 // Importar el módulo no toca el navegador; todo empieza en initAudio().
-import { STEP, DOOR_HOLD, activePerks } from './game.js';
+import { STEP, DOOR_HOLD, LIFT_DEPTH, activePerks } from './game.js';
 
 // ───────────────────────── Qué ha pasado en la partida ─────────────────────────
 
@@ -19,12 +19,16 @@ export function createWatcher(found = []) {
   let picking = 0;
   let alarm = 0;
   let wasCritical = false;
+  let started = false;
   return {
     before(g) {
       prev = {
         boss: g.boss && { ...g.boss }, jumps: g.jumps,
         minerals: [...g.minerals], veins: g.veins, doubles: g.doubles, stomps: g.stomps, cracks: g.cracks, warps: g.warps, mining: g.mining, invulnerable: g.invulnerable,
         grounded: g.grounded, jetting: g.jetting, vy: g.vy, relics: g.relics.length, shield: g.shield, doorHold: g.doorHold,
+        depth: g.depth, breath: g.breath,
+        // Con Rompecorazas la coraza no deja cuenta propia: se mira quién la llevaba.
+        armored: g.breaker ? g.enemies.filter(e => e.armor) : [],
       };
     },
     after(g) {
@@ -40,7 +44,14 @@ export function createWatcher(found = []) {
         picking = PICK_EVERY - 1;
       }
 
-      if (g.stomps > prev.stomps) add('stomp');
+      // Montacargas: en el primer paso, cuando ya se ve el descenso.
+      if (!started && prev.depth >= LIFT_DEPTH) add('lift');
+      started = true;
+
+      // Coraza y enemigo de una vez: un solo golpe, no 'crack' más 'stomp'.
+      if (g.stomps > prev.stomps) add(prev.armored.some(e => !g.enemies.includes(e)) ? 'smash' : 'stomp');
+      const revived = prev.breath && !g.breath;
+      if (revived) add('breath');
       if (g.cracks > prev.cracks) add('crack');
       if (g.warps > prev.warps) add('warp');
       if (g.jumps > prev.jumps) add('jump');
@@ -78,7 +89,9 @@ export function createWatcher(found = []) {
       // Aviso de poco aire: al cruzar el umbral y después a intervalos, más seguidos al final.
       const air = g.oxygen / g.stats.tank;
       // Fuera de peligro la espera sigue corriendo: rondar el umbral no monta una sirena sobre otra.
-      if (air >= LOW_AIR || g.over) alarm = Math.max(0, alarm - 1);
+      // Segundo aliento deja el aire aún bajo: el alivio suena solo y el aviso vuelve tras su espera entera.
+      if (revived) alarm = Math.round(3 / STEP);
+      else if (air >= LOW_AIR || g.over) alarm = Math.max(0, alarm - 1);
       else {
         const critical = air < CRITICAL_AIR;
         const wait = Math.round((critical ? 1.2 : 3) / STEP);
@@ -432,6 +445,33 @@ const EFFECTS = {
     tone(out, at + 0.07, { from: around(300), to: 700, dur: 0.09, vol: 0.12, type: 'pulse25' });
     noise(out, at, { dur: 0.08, vol: 0.2, from: 1200 });
   },
+  // Rompecorazas: un golpe seco y grave, con el chasquido de la coraza dentro, todo a la vez.
+  smash(out, at) {
+    tone(out, at, { from: around(210), to: 40, dur: 0.24, vol: 0.38, type: 'triangle' });
+    noise(out, at, { dur: 0.16, vol: 0.3, from: around(3200), to: 180 });
+    tone(out, at, { from: around(1318, 0.03), dur: 0.09, vol: 0.07, type: 'triangle' });
+  },
+  // Segundo aliento: una bocanada y un acorde mayor que sube, lo contrario de la sirena de poco aire.
+  breath(out, at) {
+    noise(out, at, { dur: 0.6, vol: 0.14, type: 'bandpass', from: 350, to: 1500, q: 1.2, attack: 0.35 });
+    ['G4', 'C5', 'E5', 'G5'].forEach((note, i) => {
+      tone(out, at + 0.3 + i * 0.11, { from: hz(midi(note)), dur: i === 3 ? 0.7 : 0.3, vol: 0.15, type: 'triangle', attack: 0.04 });
+    });
+    duck(1.2, 0.5);
+    dip(nodes.duckJet, at + 0.8);
+  },
+  // Montacargas: el torno que frena y la campanilla de llegada.
+  lift(out, at) {
+    [0, 0.07, 0.16, 0.28].forEach(delay => noise(out, at + delay, { dur: 0.03, vol: 0.12, type: 'bandpass', from: around(1200, 0.1), q: 6 }));
+    tone(out, at, { from: 110, to: 65, dur: 0.38, vol: 0.12, type: 'triangle', attack: 0.04 });
+    tone(out, at + 0.42, { from: hz(midi('A5')), dur: 0.4, vol: 0.08, type: 'triangle' });
+    tone(out, at + 0.42, { from: hz(midi('E6')), dur: 0.3, vol: 0.03, type: 'sine' });
+  },
+  // Elegir don: dos notas suaves; se oye una vez por cada cambio de elección.
+  pickGift(out, at) {
+    tone(out, at, { from: hz(midi('E5')), dur: 0.07, vol: 0.11, type: 'triangle' });
+    tone(out, at + 0.06, { from: hz(midi('B5')), dur: 0.16, vol: 0.11, type: 'triangle' });
+  },
   // Coraza rota: cristal, más agudo que vencerlo, para saber que aún queda.
   crack(out, at) {
     noise(out, at, { dur: 0.12, vol: 0.22, type: 'highpass', from: 5000 });
@@ -560,7 +600,14 @@ const EFFECTS = {
     duck(2.7);
   },
   // Otra vuelta: el pozo toma aire, lo suelta, y el tema vuelve a asomar desde muy abajo.
-  round(out, at) {
+  // Si además se ha elegido un don, antes brilla el premio.
+  round(out, at, gift) {
+    if (gift) {
+      ['G4', 'D5', 'G5', 'B5', 'D6'].forEach((note, i) => {
+        tone(out, at + i * 0.08, { from: hz(midi(note)), dur: i === 4 ? 0.6 : 0.12, vol: 0.1, type: i === 4 ? 'triangle' : 'pulse25' });
+      });
+      tone(out, at + 0.32, { from: hz(midi('G5')), dur: 0.6, vol: 0.06, type: 'triangle' });
+    }
     noise(out, at, { dur: 1, vol: 0.28, from: 150, to: 1400, attack: 0.6 });
     noise(out, at + 1, { dur: 1.1, vol: 0.22, from: 1400, to: 120, attack: 0.15 });
     [['C3', 0], ['G3', 0.2], ['E3', 0.6], ['A3', 0.8], ['G3', 1.2]].forEach(([note, delay]) => {

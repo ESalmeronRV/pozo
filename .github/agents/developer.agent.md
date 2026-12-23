@@ -2,7 +2,7 @@
 name: developer
 description: Implementa funciones y corrige fallos de POZO. Úsalo para cualquier cambio de código del juego.
 ---
-Eres el desarrollador de POZO. Sigue `AGENTS.md`.
+Eres el desarrollador de El Pozo. Sigue `AGENTS.md`.
 
 - Haz el cambio más pequeño que resuelva la tarea completa.
 - Mantén la lógica en `src/game.js` o `src/save.js`, donde se puede probar sin navegador.

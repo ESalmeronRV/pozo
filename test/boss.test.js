@@ -119,7 +119,7 @@ test('vencer al Devorador se guarda una vez por vuelta; el trofeo no se pierde',
   recordRun(save, [], [], 1000, [], { slain: true });
   recordRun(save, [], [], 1010, [], { slain: true });
   assert.deepEqual([save.open, save.slain], [true, 1]);
-  assert.ok(newRound(save, 0));
+  assert.ok(newRound(save, 0, 'breath'));
   const next = parseSave(JSON.stringify(save));
   assert.deepEqual([next.open, next.slain], [false, 1]);
   recordRun(next, [], [], 1000, [], { round: 0, slain: true }); // descenso de la vuelta anterior

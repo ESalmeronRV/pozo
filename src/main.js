@@ -1,11 +1,14 @@
-import { createGame, createDaily, step, STEP, DOOR, PERKS, activePerks, statBonus, doorNear, bossAwake, roundYield, UPGRADES, STOCK, WILD, VOID, HORIZON, cost } from './game.js';
+import { createGame, createDaily, step, STEP, DOOR, PERKS, activePerks, statBonus, doorNear, bossAwake, roundYield, UPGRADES, GIFTS, STOCK, WILD, VOID, HORIZON, cost } from './game.js';
 import {
   load, update, storageOk, dayKey, seedFor, canPlay, nextRunAt, startRun, recordRun, buy, levelCap, startLevel, lostLevels,
-  forgeSeal, newRound, completedRounds, helmetMarks, priceParts, affordable, SEAL_PRICE,
+  forgeSeal, newRound, giftOffer, completedRounds, helmetMarks, priceParts, affordable, SEAL_PRICE,
   dailySeed, canPlayDaily, startDaily, recordDaily, shownMark,
 } from './save.js';
 import { RELICS, ENDING, NEW_ROUND } from './lore.js';
-import { PALETTE, MENU_LAYERS, ORE_ICONS, UPGRADE_ICONS, RELIC_ICONS, RELIC_SHADOWS, ZONE_NAMES, ICON_CHALLENGE, ICON_WAIT, ICON_CAP, zoneAt } from './art.js';
+import {
+  PALETTE, MENU_LAYERS, ORE_ICONS, UPGRADE_ICONS, RELIC_ICONS, RELIC_SHADOWS, ZONE_NAMES, ICON_CHALLENGE, ICON_WAIT, ICON_CAP,
+  GIFT_ICONS, ICON_CHECK, TWINKLE, zoneAt,
+} from './art.js';
 import { resize, render, drawTitle, drawSeal, drawHelmet, drawEnding, DEATH_TIME, MARK_TIME, MARK_CUT } from './scene.js';
 import {
   initAudio, createWatcher, setScene, setDoor, endingScene, sfx, die, prefs, setPref, ZONE_SCENES,
@@ -24,7 +27,11 @@ for (const [name, color] of Object.entries(PALETTE)) document.documentElement.st
 $('meta[name="theme-color"]').content = PALETTE.night;
 menu.style.backgroundImage = MENU_LAYERS.map(layer => `url(${layer.toDataURL()})`).join();
 drawTitle($('#title'));
-document.documentElement.style.setProperty('--cap', `url(${ICON_CAP.toDataURL()})`);
+for (const [name, icon] of [['cap', ICON_CAP], ['check', ICON_CHECK], ['twinkle', TWINKLE[0]]]) {
+  document.documentElement.style.setProperty(`--${name}`, `url(${icon.toDataURL()})`);
+}
+const giftUrls = Object.fromEntries(Object.entries(GIFT_ICONS).map(([id, icon]) => [id, icon.toDataURL()]));
+$('#lift img').src = giftUrls.lift;
 
 initAudio();
 
@@ -150,6 +157,10 @@ function draw(input = readInput()) {
   render(canvas, game, ZONES.map(zone => input[zone]), lastTime / 1000, dying, marking);
 }
 
+// Por la profundidad máxima: en el límite de dos zonas la música no va y viene.
+// Vencido el jefe, la profundidad aún es de The Void (su sala está encima): se pasa ya al Horizonte.
+const sceneOf = g => bossAwake(g) ? 'boss' : g.bossDown ? 'horizon' : ZONE_SCENES[Math.round(zoneAt(g.depth))];
+
 function frame(time) {
   // Con tope: al ocultar la pestaña, la partida y la muerte siguen donde estaban.
   const elapsed = Math.max(0, Math.min(0.1, (time - lastTime) / 1000));
@@ -161,15 +172,14 @@ function frame(time) {
   const before = [...game.minerals];
   const relicsBefore = game.relics.length;
   const awake = bossAwake(game), down = game.bossDown;
+  const breath = game.breath;
   const input = readInput();
   for (; pending >= STEP && !game.over; pending -= STEP) {
     watcher.before(game);
     step(game, input, viewHeight);
     for (const { name, arg } of watcher.after(game)) sfx(name, arg);
   }
-  // Por la profundidad máxima: en el límite de dos zonas la música no va y viene.
-  // Vencido el jefe, la profundidad aún es de The Void (su sala está encima): se pasa ya al Horizonte.
-  setScene(bossAwake(game) ? 'boss' : game.bossDown ? 'horizon' : ZONE_SCENES[Math.round(zoneAt(game.depth))]);
+  setScene(sceneOf(game));
   setDoor(doorNear(game));
   draw(input);
   const gained = game.minerals.map((n, i) => n - before[i]);
@@ -178,6 +188,7 @@ function frame(time) {
   if (relics.length) live.textContent = `Reliquia encontrada: ${relics.map(i => RELICS[i].name).join(', ')}`;
   if (!awake && bossAwake(game)) live.textContent = 'El Devorador despierta. Cáele encima cuando pare.';
   if (!down && game.bossDown) live.textContent = `Devorador vencido. El Horizonte se abre.${game.seal ? ' Al otro lado, la puerta: quédate quieto en ella para cruzarla.' : ''}`;
+  if (breath && !game.breath) live.textContent = 'Segundo aliento: recuperas aire.';
   let sealed = false;
   if (game.daily) { // solo cuenta la profundidad
     if (game.depth !== depth) update(save => recordDaily(save, game.day, game.depth));
@@ -301,9 +312,9 @@ function start() {
   const day = dayKey(new Date());
   if (!update(save => startRun(save, day, DAILY_LIMIT))) return showMenu();
   const save = load();
-  const { levels, relics, round, seal, open, slain, runs } = save;
+  const { levels, relics, round, seal, open, slain, runs, gifts, lift } = save;
   marking = { t: 0, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, runs, marks: helmetMarks(save), slain: slain > 0 };
-  game = createGame(DAILY_LIMIT ? seedFor(day) : Date.now(), levels, relics, { round, seal, open });
+  game = createGame(DAILY_LIMIT ? seedFor(day) : Date.now(), levels, relics, { round, seal, open, gifts, lift });
   watcher = createWatcher(relics);
   enter(`Descenso ${runs}`);
 }
@@ -321,7 +332,7 @@ function startChallenge() {
 
 function enter(message) {
   sfx('button');
-  setScene(ZONE_SCENES[0]);
+  setScene(sceneOf(game)); // con el montacargas, directa a su zona
   menu.hidden = true;
   menu.classList.remove('arrive');
   live.textContent = message;
@@ -463,8 +474,27 @@ function showGoal(save) {
   $('#forge').disabled = !affordable(save, SEAL_PRICE);
   $('#restart').hidden = !save.sealed;
   $('#gain').replaceChildren(
-    span('', `Otra vuelta: ${nextRound(save.round)}`), ' ', span('lose', 'Pierdes niveles y minerales, y el pozo será más duro.'),
+    span('', `Otra vuelta: ${nextRound(save.round)}${giftOffer(save).length ? ' Además, eliges un don para siempre.' : ''}`),
+    ' ', span('lose', 'Pierdes niveles y minerales, y el pozo será más duro.'),
   );
+}
+
+function giftSlot(id) {
+  const slot = span('slot gift', '');
+  slot.append(Object.assign(new Image(), { src: giftUrls[id], alt: '' }));
+  return slot;
+}
+
+function showGifts(save) {
+  $('#owned').hidden = !save.gifts.length;
+  $('#owned ul').replaceChildren(...save.gifts.map(id => {
+    const item = document.createElement('li');
+    item.append(giftSlot(id), span('name', GIFTS[id].name), span('', GIFTS[id].text));
+    return item;
+  }));
+  $('#lift').hidden = !save.gifts.includes('lift');
+  $('#lift').setAttribute('aria-pressed', save.lift);
+  $('#lift b').textContent = save.lift ? 'Sí' : 'No';
 }
 
 // Qué da la vuelta siguiente. Los niveles, como los numera la tienda (el 0 es el 1).
@@ -474,8 +504,8 @@ function nextRound(round) {
 }
 
 // El botón pulsado desaparece: el foco pasa al sello y se anuncia lo que ha pasado.
-function goalDone(sound, message) {
-  sfx(sound);
+function goalDone(sound, message, arg) {
+  sfx(sound, arg);
   showMenu();
   $('#goal').focus({ preventScroll: true });
   live.textContent = message;
@@ -486,28 +516,72 @@ $('#forge').onclick = () => {
   else showMenu();
 };
 
-let askedRound = 0; // la vuelta que se veía al preguntar
+let asked = null; // la partida que se veía al preguntar
+let armed = false;
 let arming = 0;
 const yes = $('#again [value="yes"]');
 $('#again p').textContent = NEW_ROUND;
+$('#heir div').append(...Object.entries(UPGRADES).map(([id, { name }]) => {
+  const label = document.createElement('label');
+  const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'heir', value: id });
+  label.append(radio, Object.assign(new Image(), { src: UPGRADE_ICONS[id].toDataURL(), alt: '' }), span('', name));
+  return label;
+}));
+const chosenGift = () => $('#gifts input:checked')?.value;
+const chosenHeir = () => $('#heir input:checked')?.value ?? '';
+
+// Sin don (si se ofrece alguno) y sin pieza (con Herencia) no se puede confirmar.
+function refreshChoice() {
+  const gift = chosenGift();
+  const inherits = asked.gifts.includes('heir') || gift === 'heir';
+  const heir = inherits ? chosenHeir() : '';
+  $('#heir').hidden = !inherits;
+  $('#heir p').hidden = Boolean(heir);
+  $('#lost-levels').textContent = lostLevels(asked, heir);
+  yes.disabled = !armed || (giftOffer(asked).length > 0 && !gift) || (inherits && !heir);
+}
+$('#gifts').onchange = () => { sfx('pickGift'); refreshChoice(); };
+$('#heir').onchange = () => { sfx('button'); refreshChoice(); };
+
 $('#restart').onclick = () => {
-  const save = load();
-  askedRound = save.round;
+  asked = load();
   const sum = values => values.reduce((total, n) => total + n, 0);
-  $('#lost-levels').textContent = lostLevels(save);
-  $('#lost-minerals').textContent = sum(save.minerals);
-  $('#won').replaceChildren(span('title', 'Ganas:'), ' ', span('', nextRound(save.round)));
+  $('#lost-minerals').textContent = sum(asked.minerals);
+  $('#won').replaceChildren(span('title', 'Ganas:'), ' ', span('', nextRound(asked.round)));
+  const offer = giftOffer(asked);
+  $('#gifts').hidden = !offer.length;
+  $('#gifts div').replaceChildren(...offer.map(id => {
+    const label = document.createElement('label');
+    const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'gift', value: id });
+    label.append(radio, giftSlot(id), span('name', GIFTS[id].name), visual('check', ''), span('text', GIFTS[id].text));
+    return label;
+  }));
+  for (const radio of document.querySelectorAll('#heir input')) radio.checked = radio.value === asked.heir;
   // Un doble toque sobre «Empezar otra vuelta» no llega a confirmar: el «sí» tarda un momento en activarse.
-  yes.disabled = true;
+  armed = false;
+  refreshChoice();
   clearTimeout(arming);
-  arming = setTimeout(() => { expirePresses(); yes.disabled = false; }, 900);
+  arming = setTimeout(() => { expirePresses(); armed = true; refreshChoice(); }, 900);
   $('#again').returnValue = '';
   $('#again').showModal();
+  // El foco empieza arriba, en lo que hay que elegir, y no en «Cancelar».
+  $('#gifts input')?.focus({ preventScroll: true });
+  $('#again').scrollTop = 0;
 };
 $('#again').onclose = () => {
   if ($('#again').returnValue !== 'yes') return;
-  if (update(save => newRound(save, askedRound))) goalDone('round', 'Empieza otra vuelta.');
-  else showMenu();
+  const gift = chosenGift();
+  const heir = chosenHeir();
+  if (update(save => newRound(save, asked.round, gift, heir))) {
+    goalDone('round', `Empieza otra vuelta.${gift ? ` Don: ${GIFTS[gift].name}.` : ''}`, gift);
+  } else showMenu();
+};
+
+$('#lift').onclick = () => {
+  const on = $('#lift').getAttribute('aria-pressed') !== 'true';
+  update(save => { save.lift = on; });
+  sfx('button');
+  showMenu();
 };
 
 function showMenu() {
@@ -549,6 +623,7 @@ function showMenu() {
   }
   showJournal(save.relics);
   showGoal(save);
+  showGifts(save);
   refreshStart(save);
 }
 

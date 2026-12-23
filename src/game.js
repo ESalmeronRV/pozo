@@ -73,6 +73,17 @@ export const statBonus = found => {
   return { tank: perks[0] ? 5 : 0, suit: perks[4] ? 60 : 0 };
 };
 
+// Dones: uno permanente al empezar cada vuelta. La partida guarda sus claves.
+export const GIFTS = {
+  breath: { name: 'Segundo aliento', text: 'Una vez por descenso, al quedarte sin aire recuperas un 20 % del depósito.' },
+  breaker: { name: 'Rompecorazas', text: 'Los enemigos con coraza caen a la primera. El Devorador no cambia.' },
+  anchor: { name: 'Ancla', text: 'Los agujeros negros no te arrastran y, si caes en uno, bajas 60 m en vez de 30. El Devorador sí atrae.' },
+  lift: { name: 'Montacargas', text: 'Puedes empezar el descenso a 200 m, con el aire lleno.' },
+  heir: { name: 'Herencia', text: 'Al empezar otra vuelta, una pieza del equipo que elijas conserva su nivel.' },
+};
+const BREATH = 0.2; // del depósito
+export const LIFT_DEPTH = ZONES[2];
+
 export const UPGRADES = {
   pick: { name: 'Pico', weight: 1, value: l => 1.5 ** l, label: v => `Potencia ${v.toFixed(1)}` },
   jet: { name: 'Jetpack', weight: 1.2, value: l => 3 * 0.88 ** l, label: v => `Gasta ${v.toFixed(2)} de aire/s` },
@@ -150,10 +161,13 @@ function hideRelics(seed, found) {
 
 // `relics` son las reliquias (índices de RELICS) que ya se habían encontrado.
 // `round` es la vuelta (0 la primera); `seal`, si se lleva el sello; `open`, si el Devorador ya cayó en esta vuelta.
-export function createGame(seed, levels, relics = [], { round = 0, seal = false, open = false } = {}) {
+// `gifts` son los dones que se tienen; `lift`, si en este descenso se usa el montacargas.
+export function createGame(seed, levels, relics = [], { round = 0, seal = false, open = false, gifts = [], lift = false } = {}) {
   const bonus = statBonus(relics);
   const stats = Object.fromEntries(Object.keys(UPGRADES).map(id => [id, UPGRADES[id].value(levels[id]) + (bonus[id] ?? 0)]));
   const perks = activePerks(relics);
+  const from = lift && gifts.includes('lift') ? LIFT_DEPTH : 0;
+  const top = from / METERS_PER_TILE; // piso desde el que se cae
   return {
     stats,
     round, seal, open, won: false,
@@ -167,12 +181,14 @@ export function createGame(seed, levels, relics = [], { round = 0, seal = false,
     shield: perks[1], stompAir: perks[2] ? 4 : 2, glint: perks[3], // `glint` solo lo usa el dibujo
     rng: mulberry32(seed),
     luck: mulberry32(seed ^ 0xca57a), // aparte: la cesta no cambia cómo es el pozo
-    x: WIDTH / 2, y: 0, vx: 0, vy: 0,
+    x: WIDTH / 2, y: top * TILE, vx: 0, vy: 0,
     grounded: false, jetting: false, mining: null, invulnerable: 0,
     oxygen: stats.tank,
-    minerals: STOCK.map(() => 0), depth: 0, over: false,
+    breath: gifts.includes('breath'), // queda por gastar en este descenso
+    breaker: gifts.includes('breaker'), anchor: gifts.includes('anchor'),
+    minerals: STOCK.map(() => 0), depth: from, over: false,
     hidden: hideRelics(seed, relics), relics: [], // por colocar y recogidas en este descenso
-    rows: new Map(), enemies: [], nextRow: 5,
+    rows: new Map(), enemies: [], nextRow: top + 5,
   };
 }
 
@@ -339,7 +355,7 @@ function touchEnemies(g, feetBefore, falling) {
     if (Math.abs(e.x - g.x) > ENEMY_R + HALF_W || Math.abs(e.y - g.y) > ENEMY_R + HALF_H) return true;
     if (falling && feetBefore <= e.y) {
       g.vy = -BOUNCE;
-      if (e.armor) {
+      if (e.armor && !g.breaker) {
         e.armor = false;
         e.stun = STUN;
         g.cracks++;
@@ -429,7 +445,7 @@ function defeatBoss(g) {
 function fallThrough(g, viewHeight) {
   const hole = g.holes.find(h => Math.hypot(h.x - g.x, h.y - g.y) < HOLE_CORE);
   if (!hole) return;
-  g.y += HOLE_JUMP * TILE;
+  g.y += HOLE_JUMP * TILE * (g.anchor ? 2 : 1);
   digAhead(g, viewHeight);
   while (collides(g)) g.y -= TILE;
   g.enemies = g.enemies.filter(e => Math.hypot(e.x - g.x, e.y - g.y) > 2 * TILE);
@@ -448,7 +464,7 @@ export function step(g, input, viewHeight = 800) {
   digAhead(g, viewHeight);
 
   g.drag = 0;
-  for (const hole of g.holes) pull(g, hole, HOLE_REACH, HOLE_PULL, dt);
+  if (!g.anchor) for (const hole of g.holes) pull(g, hole, HOLE_REACH, HOLE_PULL, dt);
   if (g.boss?.state === 'pull') pull(g, g.boss, 500, 110, dt);
   g.vx = g.stats.boots * ((input.right ? 1 : 0) - (input.left ? 1 : 0));
   g.vy = Math.min(MAX_FALL, g.vy + GRAVITY * dt);
@@ -479,7 +495,10 @@ export function step(g, input, viewHeight = 800) {
     return;
   }
   g.oxygen -= drain;
-  if (g.oxygen <= 0) {
+  if (g.oxygen <= 0 && g.breath) {
+    g.breath = false;
+    g.oxygen = BREATH * g.stats.tank;
+  } else if (g.oxygen <= 0) {
     g.oxygen = 0;
     g.over = true;
   }

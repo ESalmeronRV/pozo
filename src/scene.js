@@ -1,10 +1,14 @@
 // Dibujo de la partida en un lienzo de baja resolución que se amplía sin suavizado.
-import { COLS, TILE, WIDTH, HALF_W, HALF_H, ENEMY_R, VOID, HORIZON, BOSS_R, BOSS_HITS, HOLE_REACH, DOOR_HOLD, inVoid, bossAwake, depthAt, doorNear } from './game.js';
+import {
+  COLS, TILE, WIDTH, HALF_W, HALF_H, ENEMY_R, VOID, HORIZON, BOSS_R, BOSS_HITS, HOLE_REACH, DOOR_HOLD, GIFTS, LIFT_DEPTH,
+  inVoid, bossAwake, depthAt, doorNear,
+} from './game.js';
 import {
   PALETTE as P, ZONE_NAMES, zoneAt, pickZone, hash, makeCanvas, textSprite, TILES, EDGES, WALLS, DECOR,
   BACKGROUNDS, ORES, ORE_ICONS, ORE_SHADOWS, ORE_GLINTS, ENEMIES, ENEMY_EYES, MINER, MINER_HURT, MINER_BLOCK,
   MINER_DEAD, BUBBLES, PICK, FLAME, HEADFRAME, RELIC_ICONS, RELICS_BURIED, TWINKLE, ICON_AIR, ICON_BURN, ICON_SHIELD,
   SEAL, SEAL_RINGS, SEAL_GEMS, DOOR_ART, DOOR_HATCH, HATCH_GEMS, helmet, visibleMarks, markLine, ICON_CHALLENGE,
+  GIFT_ICONS, ANCHOR_MARK,
 } from './art.js';
 import { RELICS } from './lore.js';
 
@@ -209,11 +213,21 @@ const enemyX = e => offset + Math.round((e.x - ENEMY_R) / ART);
 const enemyY = (e, camera) => Math.round((e.y - ENEMY_R) / ART) - camera;
 
 // Coraza de The Void: chispas que giran a su alrededor. Al romperse, parpadea aturdido.
-function drawEnemy(e, camera, time) {
+// Con Rompecorazas (`cracked`) está ya rajada: solo quedan esquirlas y un rayo, el de su icono.
+function drawEnemy(e, camera, time, cracked) {
   const x = enemyX(e), y = enemyY(e, camera);
   if (!(e.stun > 0) || Math.floor(time * 12) % 2) image(enemySprite(e, time), x, y);
   if (e.stun > 0) for (const i of [0, 1, 2]) fill(x + 1 + (Math.floor(time * 8) + i * 4) % 11, y - 3, 1, 1, P.yellow);
   if (!e.armor) return;
+  if (cracked) {
+    const jitter = Math.floor(time * 6) % 2;
+    for (const [dx, dy] of [[-3, 1], [12, -1], [-2, 9], [13, 8]]) fill(x + dx, y + dy + jitter, 2, 2, dy < 5 ? P.white : P.aura);
+    [6, 5, 4, 6, 5].forEach((dx, i) => {
+      fill(x + dx - 1, y - 6 + i, 3, 1, P.void);
+      fill(x + dx, y - 6 + i, 1, 1, P.yellow);
+    });
+    return;
+  }
   for (let i = 0; i < 8; i++) {
     const a = time * 2 + i / 4 * Math.PI;
     fill(x + 5 + Math.round(Math.cos(a) * 9), y + 5 + Math.round(Math.sin(a) * 9), 2, 2, i % 2 ? P.aura : P.white);
@@ -264,6 +278,113 @@ function drawBlock(g, camera, time) {
   if (age >= 0.5) return;
   const step = Math.floor(age * 10);
   ring(ctx, offset + Math.round(g.x / ART), Math.round(g.y / ART) - camera, 10 + step * 3, step % 2 ? P.cyan : P.white);
+}
+
+// --- Dones: la partida solo cambia un dato; aquí se le pone cara ---
+const BREATH_TIME = 2.2;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const BURST_TIME = 0.7;
+const LIFT_NOTE = 3;
+const boons = new WeakMap(); // por partida
+
+function boonTimes(g, time, waiting) {
+  let b = boons.get(g);
+  if (!b) {
+    // Solo el montacargas hace que una partida se vea por primera vez tan abajo.
+    boons.set(g, b = { breath: g.breath, breathAt: -Infinity, stomps: g.stomps, armored: [], bursts: [], lift: !g.daily && g.depth >= LIFT_DEPTH, liftAt: null });
+  }
+  if (b.breath && !g.breath) Object.assign(b, { breath: false, breathAt: time });
+  if (b.liftAt === null && !waiting) b.liftAt = time; // el rótulo cuenta desde que se ve, tras la raya del casco
+  if (g.breaker) { // un acorazado que desaparece junto al minero al pisarlo: su coraza salta en pedazos
+    if (g.stomps > b.stomps) {
+      for (const e of b.armored) {
+        if (!g.enemies.includes(e) && Math.hypot(e.x - g.x, e.y - g.y) < 80) b.bursts.push({ x: e.x, y: e.y, at: time });
+      }
+    }
+    b.stomps = g.stomps;
+    b.armored = g.enemies.filter(e => e.armor);
+    b.bursts = b.bursts.filter(burst => ago(time, burst.at) < BURST_TIME);
+  }
+  return b;
+}
+
+// Rótulo de un don: su icono y su nombre, centrado.
+function giftNote(id, label, y, edge) {
+  const name = textSprite(label, P.white);
+  const w = name.width + 26;
+  const x = offset + Math.round((FIELD - w) / 2);
+  panel(x, y, w, 20, P.night, edge);
+  image(GIFT_ICONS[id], x + 4, y + 3);
+  image(name, x + 22, y + 5);
+}
+
+// La jaula en la que se ha bajado: queda colgada arriba, con el fondo abierto, y tiene su propio farol.
+function drawLift(camera) {
+  const cx = offset + FIELD / 2, cy = LIFT_DEPTH / 2 * CELL - camera;
+  if (cy < -20) return;
+  const top = cy - 17;
+  fill(cx - 1, 0, 3, Math.max(0, top), P.void); // cable
+  for (let y = top - 3; y > -3; y -= 4) fill(cx, y, 1, 2, P.bone2);
+  ctx.globalAlpha = 0.14;
+  for (const r of [26, 19]) solid(cx, cy - 4, r, P.lava3);
+  ctx.globalAlpha = 1;
+  fill(cx - 14, top, 29, 5, P.void);
+  fill(cx - 13, top + 1, 27, 3, P.earth3);
+  fill(cx - 13, top + 1, 27, 1, P.earth5);
+  fill(cx - 2, top - 3, 5, 3, P.bone1);
+  for (const side of [-1, 1]) {
+    const x = cx + side * 11 - 1;
+    fill(x - 1, top + 4, 4, 23, P.void);
+    fill(x, top + 4, 2, 22, P.earth4);
+    fill(cx + side * 7 - 1, top + 5, 2, 17, P.earth2); // barrotes
+    fill(x, cy + 10, 2, 9, P.earth3); // trampilla abierta
+    fill(x, cy + 18, 2, 1, P.void);
+  }
+  fill(cx - 2, top + 5, 5, 4, P.void);
+  fill(cx - 1, top + 5, 3, 3, P.lava4);
+}
+
+// Segundo aliento: fogonazo, ondas y burbujas alrededor del minero.
+function drawBreath(g, camera, age, calm) {
+  if (age >= BREATH_TIME) return;
+  const x = offset + Math.round(g.x / ART), y = Math.round(g.y / ART) - camera;
+  if (!calm && age < 0.3) {
+    ctx.globalAlpha = age < 0.1 ? 0.75 : age < 0.2 ? 0.4 : 0.18;
+    fill(0, 0, width, height, P.cyan);
+    ctx.globalAlpha = 1;
+  }
+  const step = calm ? 2 : Math.floor(age * 12);
+  if (age < 0.8) {
+    for (const r of [10 + step * 8, 11 + step * 8, 4 + step * 6]) ring(ctx, x, y, r, step % 2 ? P.cyan : P.white);
+  }
+  if (!calm && age < 1.4) {
+    for (let i = 0; i < 14; i++) {
+      const rise = age * (30 + hash(i, 95) * 45);
+      image(BUBBLES[i % 2], x - 2 + Math.round((hash(i, 96) - 0.5) * 34), Math.round(y + 14 - hash(95, i) * 18 - rise));
+    }
+  }
+}
+
+function drawBursts(bursts, camera, time) {
+  for (const burst of bursts) {
+    const age = ago(time, burst.at);
+    const step = Math.floor(age * 14);
+    const x = offset + Math.round(burst.x / ART), y = Math.round(burst.y / ART) - camera;
+    if (step < 3) ring(ctx, x, y, 8 + step * 5, step % 2 ? P.yellow : P.white);
+    for (let i = 0; i < 8; i++) { // trozos de coraza que saltan y caen
+      const a = i / 4 * Math.PI + 0.3, r = 7 + step * 3;
+      const px = x + Math.round(Math.cos(a) * r), py = y + Math.round(Math.sin(a) * r + step * step * 0.3);
+      fill(px - 1, py - 1, 5, 5, P.void);
+      fill(px, py, 3, 3, i % 2 ? P.aura : P.white);
+    }
+    image(GIFT_ICONS.breaker, x - 7, y - 24 - Math.min(8, step * 2));
+  }
+}
+
+// Ancla: dentro del alcance de un agujero negro, se ve qué lo sujeta.
+function drawAnchor(g, camera) {
+  if (!g.anchor || !g.holes.some(h => Math.hypot(h.x - g.x, h.y - g.y) < HOLE_REACH)) return;
+  image(ANCHOR_MARK, offset + Math.round(g.x / ART) - 3, Math.round((g.y - HALF_H) / ART) - camera - 10);
 }
 
 // Circunferencia de píxeles sueltos, sin trazados suavizados.
@@ -630,9 +751,9 @@ function inflow(x, y, reach, time, n) {
 const EMBER = [P.lava3, P.lava4, P.magenta, P.white];
 
 // Brazos en espiral que se meten en el agujero: lo que distingue al que atrae de los dibujados en el fondo.
-function spiral(x, y, time) {
+function spiral(x, y, time, length) {
   for (let arm = 0; arm < 3; arm++) {
-    for (let s = 0; s < 1; s += 0.05) {
+    for (let s = 0; s < length; s += 0.05) {
       const a = arm * Math.PI * 2 / 3 + s * 2.6 + time * 3, r = 11 + s * 20;
       const size = s < 0.45 ? 2 : 1;
       fill(x + Math.round(Math.cos(a) * r), y + Math.round(Math.sin(a) * r), size, size, s < 0.3 ? P.holeRim : s < 0.65 ? P.magenta : P.holeLip);
@@ -644,8 +765,9 @@ function drawHoles(g, camera, time) {
   for (const hole of g.holes) {
     const x = offset + Math.round(hole.x / ART), y = Math.round(hole.y / ART) - camera;
     if (y < -60 || y > height + 60) continue;
-    inflow(x, y, HOLE_REACH / ART, time, 26);
-    spiral(x, y, time);
+    // Con Ancla no atrae: sin motas que caigan y con los brazos recogidos. Sigue girando, porque se puede entrar.
+    if (!g.anchor) inflow(x, y, HOLE_REACH / ART, time, 26);
+    spiral(x, y, time, g.anchor ? 0.4 : 1);
     accretion(x, y, 9, time, false, EMBER);
     solid(x, y, 9, P.holeRim);
     solid(x, y, 7, P.void);
@@ -823,12 +945,13 @@ function drawPickup(g, time) {
 }
 
 // Barra de aire. Con el jetpack se vuelve de fuego, con marcas que corren hacia el vacío: se gasta más deprisa.
-function drawAir(g, time, dead) {
+function drawAir(g, time, dead, revived) {
   const x = offset + 2;
   const air = g.oxygen / g.stats.tank;
-  const low = dead || (air < 0.25 && Math.floor(time * 4) % 2 === 0);
+  const low = !revived && (dead || (air < 0.25 && Math.floor(time * 4) % 2 === 0));
   const burning = g.jetting && !dead;
-  panel(x, 2, 94, 17, P.night, low ? P.red : burning ? P.lava3 : g.daily ? P.teal : P.edge);
+  const flash = revived && !reducedMotion.matches && Math.floor(time * 8) % 2 === 0; // Segundo aliento: el marcador lo celebra
+  panel(x, 2, 94, 17, flash ? P.tealDark : P.night, revived ? (flash ? P.white : P.cyan) : low ? P.red : burning ? P.lava3 : g.daily ? P.teal : P.edge);
   image(burning ? ICON_BURN : ICON_AIR, x + 4, 7);
   bar(x + 13, 7, air, low ? P.red : burning ? P.lava3 : P.cyan);
   if (burning) {
@@ -848,9 +971,10 @@ function drawChallengeTag() {
   image(label, x + 14, 23);
 }
 
-function drawHud(g, pressed, time, dead) {
+function drawHud(g, pressed, time, dead, boon, camera) {
   const meters = depthAt(g.y);
-  drawAir(g, time, dead);
+  const revived = !dead && ago(time, boon.breathAt) < BREATH_TIME;
+  drawAir(g, time, dead, revived);
 
   const right = offset + FIELD - 2;
   panel(right - 46, 2, 46, 27, P.night, g.daily ? P.teal : P.edge);
@@ -876,6 +1000,8 @@ function drawHud(g, pressed, time, dead) {
     image(ICON_SHIELD, offset + 101, 6);
   }
   drawPickup(g, time);
+  if (revived) giftNote('breath', GIFTS.breath.name, Math.min(height - 66, Math.round(g.y / ART) - camera + 20), P.cyan);
+  if (boon.lift && ago(time, boon.liftAt ?? Infinity) < LIFT_NOTE) giftNote('lift', `${GIFTS.lift.name}: ${LIFT_DEPTH} m`, height - 58, P.earth4);
   if (blockedFor(g, time) < BLOCK_TIME) {
     const note = textSprite('¡Golpe sin perder aire!', P.cyan);
     const x = offset + Math.round((FIELD - note.width) / 2);
@@ -972,11 +1098,16 @@ export function render(screen, g, pressed, time, death, mark) {
   drawSurface(camera);
   drawWalls(camera);
   drawTiles(g, camera, time);
-  for (const e of g.enemies) drawEnemy(e, camera, time);
+  const boon = boonTimes(g, time, Boolean(mark));
+  for (const e of g.enemies) drawEnemy(e, camera, time, g.breaker);
   if (death) drawDying(body, camera, death);
   else drawMiner(g, camera, time);
   const dark = drawDarkness(body, camera);
   drawGlint(body, camera, dark);
+  if (boon.lift) {
+    drawLift(camera);
+    if (!death && g.y < LIFT_DEPTH / 2 * TILE + 40) drawMiner(g, camera, time); // dentro de la jaula
+  }
   if (!death) {
     drawSparks(g, camera, time);
     drawBlock(g, camera, time);
@@ -995,7 +1126,12 @@ export function render(screen, g, pressed, time, death, mark) {
   }
   drawEyes(g, camera, time, dark);
   if (death) drawBubbles(body, camera, death);
-  drawHud(g, pressed, time, Boolean(death));
+  else {
+    drawBursts(boon.bursts, camera, time);
+    drawAnchor(g, camera);
+    drawBreath(g, camera, ago(time, boon.breathAt), reducedMotion.matches);
+  }
+  drawHud(g, pressed, time, Boolean(death), boon, camera);
   if (death) drawEnd(body, camera, death);
   if (mark) drawMark(mark);
 

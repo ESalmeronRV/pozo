@@ -176,6 +176,40 @@ test('la puerta suena al aparecer solo si se lleva el sello', () => {
   }
 });
 
+test('Segundo aliento suena una vez y el aviso de poco aire espera antes de volver', () => {
+  const g = onFloor();
+  const watcher = createWatcher();
+  g.breath = true;
+  g.oxygen = g.stats.tank * 0.09;
+  run(g, watcher, 5);
+  g.oxygen = 0.001;
+  const revived = run(g, watcher, 1);
+  assert.deepEqual([count(revived, 'breath'), count(revived, 'alarm')], [1, 0]);
+  const after = run(g, watcher, 180);
+  assert.deepEqual([count(after, 'breath'), count(after, 'alarm')], [0, 0]);
+  assert.equal(count(run(g, watcher, 1), 'alarm'), 1); // a los 3 s, porque sigue faltando aire
+});
+
+test('con Rompecorazas, romper la coraza y vencer es un solo golpe', () => {
+  for (const [breaker, armor, expected] of [[true, true, ['smash']], [true, false, ['stomp']], [false, true, ['crack']]]) {
+    const g = onFloor();
+    g.breaker = breaker;
+    g.y -= 40;
+    g.vy = 100;
+    g.grounded = false;
+    g.enemies = [{ flies: true, armor, x: g.x, y: g.y + HALF_H + ENEMY_R - 1, speed: 0, dir: 1 }];
+    const events = run(g, createWatcher(), 2).filter(e => ['smash', 'stomp', 'crack'].includes(e.name));
+    assert.deepEqual(events.map(e => e.name), expected);
+  }
+});
+
+test('el montacargas suena una vez al empezar, y sin él no', () => {
+  for (const lift of [true, false]) {
+    const g = createGame(1, levels, [], { gifts: ['lift'], lift });
+    assert.equal(count(run(g, createWatcher(), 30), 'lift'), Number(lift));
+  }
+});
+
 test('las partituras tienen compases completos, un acorde por compás y notas válidas', () => {
   for (const [name, score] of Object.entries(SCORES)) {
     assert.equal(score.melody.length, score.chords.split(' ').length, name);
