@@ -15,12 +15,14 @@ import {
 } from './audio.js';
 
 // shortcut: límite diario desactivado para probar el juego; poner a true antes de publicar.
-const DAILY_LIMIT = false;
+const DAILY_LIMIT = true;
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('canvas');
 const menu = $('#menu');
 const live = $('#live');
+const touchControls = $('#touch-controls');
+const main = $('main');
 const listMinerals = counts => counts.flatMap((n, i) => (n ? [`${STOCK[i].name} ${n}`] : [])).join(', ');
 
 for (const [name, color] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${name}`, color);
@@ -52,6 +54,8 @@ const KEYS = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'righ
 const ZONES = ['left', 'right', 'jet'];
 const keys = new Set();
 const pointers = new Map();
+const controlKeys = new Map();
+const controlClicks = new Map();
 
 // Los botones de sonido no mueven al minero ni saltan la muerte.
 const onSound = e => Boolean(e.target.closest?.('#sound'));
@@ -99,8 +103,20 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => {
   if (ending && e.code === 'Space' && !onSound(e)) e.preventDefault(); // soltar Espacio no pulsa el botón del final
   keys.delete(e.code);
+  const action = controlKeys.get(e.code);
+  if (action) {
+    controlKeys.delete(e.code);
+    syncControl(action);
+  }
 });
-const releaseAll = () => { keys.clear(); pointers.clear(); };
+const releaseAll = () => {
+  keys.clear();
+  pointers.clear();
+  controlKeys.clear();
+  for (const timeout of controlClicks.values()) clearTimeout(timeout);
+  controlClicks.clear();
+  for (const button of touchControls.querySelectorAll('button')) button.setAttribute('aria-pressed', 'false');
+};
 addEventListener('blur', releaseAll);
 // Se salta al soltar un toque nuevo; el que ya estaba apoyado al morir no cuenta.
 addEventListener('pointerdown', e => {
@@ -135,8 +151,80 @@ canvas.addEventListener('pointermove', e => { if (pointers.has(e.pointerId)) tra
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => pointers.delete(e.pointerId));
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 
+// Controles HTML multitáctiles. Cada puntero conserva su acción en el mapa común.
+function syncControl(action) {
+  const pressed = [...pointers.values(), ...controlKeys.values(), ...controlClicks.keys()].includes(action);
+  const button = touchControls.querySelector(`[data-action="${action}"]`);
+  if (button) button.setAttribute('aria-pressed', String(pressed));
+}
+
+for (const button of touchControls.querySelectorAll('button')) {
+  let keyboardClickPending = false;
+  let keyboardClickTimer = 0;
+  button.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    marking = null;
+    pointers.set(e.pointerId, button.dataset.action);
+    syncControl(button.dataset.action);
+    button.setPointerCapture(e.pointerId);
+  });
+  const release = e => {
+    pointers.delete(e.pointerId);
+    syncControl(button.dataset.action);
+  };
+  button.addEventListener('pointerup', release);
+  button.addEventListener('pointercancel', release);
+  button.addEventListener('lostpointercapture', release);
+  button.addEventListener('contextmenu', e => e.preventDefault());
+  button.addEventListener('keydown', e => {
+    if (e.code !== 'Space' && e.code !== 'Enter') return;
+    e.preventDefault();
+    e.stopPropagation(); // no dejes que Espacio active también el jetpack global
+    if (e.repeat) return;
+    clearTimeout(keyboardClickTimer);
+    keyboardClickPending = true;
+    marking = null;
+    controlKeys.set(e.code, button.dataset.action);
+    syncControl(button.dataset.action);
+  });
+  button.addEventListener('keyup', e => {
+    const action = controlKeys.get(e.code);
+    if (!action) return;
+    controlKeys.delete(e.code);
+    syncControl(action);
+    // Descarta el click nativo asociado a esta tecla; sin click, libera el guard al terminar el evento.
+    keyboardClickTimer = setTimeout(() => { keyboardClickPending = false; }, 0);
+  });
+  button.addEventListener('blur', () => {
+    for (const [code, action] of controlKeys) {
+      if (action === button.dataset.action) controlKeys.delete(code);
+    }
+    keyboardClickPending = false;
+    clearTimeout(keyboardClickTimer);
+    syncControl(button.dataset.action);
+  });
+  // Los clicks sintetizados por lectores de pantalla también producen un pulso de entrada.
+  // Clicks de puntero (detail > 0) ya se gestionan como pulsación mantenida arriba.
+  button.addEventListener('click', e => {
+    if (e.detail !== 0) return;
+    if (keyboardClickPending) {
+      keyboardClickPending = false;
+      clearTimeout(keyboardClickTimer);
+      return;
+    }
+    const action = button.dataset.action;
+    clearTimeout(controlClicks.get(action));
+    controlClicks.set(action, setTimeout(() => {
+      controlClicks.delete(action);
+      syncControl(action);
+    }, 120));
+    marking = null;
+    syncControl(action);
+  });
+}
+
 function readInput() {
-  const active = new Set([...pointers.values(), ...[...keys].map(code => KEYS[code])]);
+  const active = new Set([...pointers.values(), ...controlKeys.values(), ...controlClicks.keys(), ...[...keys].map(code => KEYS[code])]);
   return { left: active.has('left'), right: active.has('right'), jet: active.has('jet') };
 }
 
@@ -153,8 +241,8 @@ new ResizeObserver(([entry]) => {
   if (game) draw();
 }).observe(canvas);
 
-function draw(input = readInput()) {
-  render(canvas, game, ZONES.map(zone => input[zone]), lastTime / 1000, dying, marking);
+function draw() {
+  render(canvas, game, lastTime / 1000, dying, marking);
 }
 
 // Por la profundidad máxima: en el límite de dos zonas la música no va y viene.
@@ -181,7 +269,7 @@ function frame(time) {
   }
   setScene(sceneOf(game));
   setDoor(doorNear(game));
-  draw(input);
+  draw();
   const gained = game.minerals.map((n, i) => n - before[i]);
   const relics = game.relics.slice(relicsBefore);
   if (gained.some(Boolean) && !game.daily) live.textContent = listMinerals(game.minerals);
@@ -245,6 +333,8 @@ function endDeath() {
 
 function returnToMenu(result = '#summary') {
   setScene('title');
+  touchControls.hidden = true;
+  main.classList.remove('playing');
   // Mientras aparece no responde: ni el toque que salta ni uno de jugar deben pulsar un botón.
   menu.inert = true;
   menu.classList.add('arrive');
@@ -264,6 +354,8 @@ function startEnding() {
   game = null;
   expirePresses();
   releaseAll();
+  touchControls.hidden = true;
+  main.classList.remove('playing');
   const save = load();
   ending = { line: -1, at: -Infinity, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, marks: helmetMarks(save), slain: save.slain > 0 };
   $('#ending').hidden = false;
@@ -335,6 +427,8 @@ function enter(message) {
   setScene(sceneOf(game)); // con el montacargas, directa a su zona
   menu.hidden = true;
   menu.classList.remove('arrive');
+  touchControls.hidden = false;
+  main.classList.add('playing');
   live.textContent = message;
   pending = 0;
   lastTime = performance.now();

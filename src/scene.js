@@ -905,20 +905,6 @@ function bar(x, y, fraction, color) {
   fill(x + 1, y + 1, filled, 1, P.white);
 }
 
-const ARROWS = [
-  ['....#....', '...##....', '..###....', '.########', '#########', '.########', '..###....', '...##....', '....#....'],
-  ['....#....', '....##...', '....###..', '########.', '#########', '########.', '....###..', '....##...', '....#....'],
-  ['....#....', '...###...', '..#####..', '.#######.', '#########', '..#####..', '..#####..', '..#####..', '..#####..'],
-];
-// Botones táctiles: [flecha][suelto, pulsado].
-const BUTTONS = ARROWS.map(arrow => [false, true].map(down => {
-  const button = makeCanvas(27, 19);
-  const c = button.getContext('2d');
-  panel(0, 0, 27, 19, down ? P.edge : P.night, down ? P.yellow : P.edge, c);
-  c.fillStyle = down ? P.yellow : P.muted;
-  arrow.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === '#') c.fillRect(x + 9, y + 5, 1, 1); }));
-  return button;
-}));
 
 // Al recoger una reliquia: su icono y su nombre un momento, arriba, sin parar nada.
 const PICKUP_TIME = 2.6;
@@ -971,7 +957,7 @@ function drawChallengeTag() {
   image(label, x + 14, 23);
 }
 
-function drawHud(g, pressed, time, dead, boon, camera) {
+function drawHud(g, time, dead, boon, camera) {
   const meters = depthAt(g.y);
   const revived = !dead && ago(time, boon.breathAt) < BREATH_TIME;
   drawAir(g, time, dead, revived);
@@ -1042,12 +1028,6 @@ function drawHud(g, pressed, time, dead, boon, camera) {
     image(warning, x, 58);
   }
 
-  BUTTONS.forEach((states, i) => {
-    const down = pressed[i] ? 1 : 0;
-    ctx.globalAlpha = down ? 1 : 0.9;
-    image(states[down], Math.round((i + 0.5) * width / 3) - 13, height - 30 + down);
-  });
-  ctx.globalAlpha = 1;
 }
 
 // --- La raya de cada descenso ---
@@ -1087,7 +1067,7 @@ function drawMark({ t, calm, runs, marks, slain }) {
 }
 
 // `death` es { t, calm } desde que se acaba el aire; `mark`, { t, calm, runs, marks, slain } antes de caer.
-export function render(screen, g, pressed, time, death, mark) {
+export function render(screen, g, time, death, mark) {
   // Cámara y minero redondean igual; si no, el minero vibra un píxel.
   const camera = Math.round(g.y / ART) - Math.round(height * (0.35 + 0.25 * bossView(g, time)));
   if (death?.calm) time = 0; // nada se mueve
@@ -1131,7 +1111,7 @@ export function render(screen, g, pressed, time, death, mark) {
     drawAnchor(g, camera);
     drawBreath(g, camera, ago(time, boon.breathAt), reducedMotion.matches);
   }
-  drawHud(g, pressed, time, Boolean(death), boon, camera);
+  drawHud(g, time, Boolean(death), boon, camera);
   if (death) drawEnd(body, camera, death);
   if (mark) drawMark(mark);
 
