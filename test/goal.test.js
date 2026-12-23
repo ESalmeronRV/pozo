@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGame, step, activePerks, statBonus, COLS, TILE, HALF_H, ENEMY_R, DOOR, MINERALS } from '../src/game.js';
+import { parseSave, recordRun, forgeSeal, newRound, completedRounds, SEAL_PRICE } from '../src/save.js';
+
+const levels = parseSave(null).levels;
+const all = Array.from({ length: 15 }, (_, i) => i);
+const zone = z => all.slice(z * 3, z * 3 + 3);
+
+function onFloor(relics = [], opts, tile = { ore: false }, row = 5) {
+  const g = createGame(1, levels, relics, opts);
+  g.nextRow = 1000;
+  g.rows.set(row, Array.from({ length: COLS }, () => ({ ...tile })));
+  g.y = row * TILE - HALF_H - 0.01;
+  return g;
+}
+const enemy = (g, dy = 0) => ({ flies: true, x: g.x, y: g.y + dy, speed: 0, dir: 1 });
+
+test('cada ventaja pide las tres reliquias de su zona y se nota en la partida', () => {
+  assert.deepEqual(activePerks([0, 1, 3, 4, 5]), [false, true, false, false, false]);
+  assert.deepEqual(statBonus([0, 1]), { tank: 0, suit: 0 });
+  const base = createGame(1, levels);
+  assert.equal(createGame(1, levels, zone(0)).oxygen, base.oxygen + 5);
+  assert.equal(createGame(1, levels, zone(4)).stats.suit, base.stats.suit + 60);
+  assert.deepEqual([base.glint, createGame(1, levels, zone(3)).glint], [false, true]);
+});
+
+test('fósiles: solo el primer golpe del descenso es gratis', () => {
+  const g = onFloor(zone(1));
+  const lost = () => {
+    g.invulnerable = 0;
+    g.enemies = [enemy(g)];
+    const air = g.oxygen;
+    step(g, {});
+    return air - g.oxygen;
+  };
+  assert.ok(lost() < 0.1);
+  assert.ok(lost() > 5);
+});
+
+test('osario: vencer a un enemigo da el doble de aire', () => {
+  const air = relics => {
+    const g = onFloor(relics);
+    g.y -= 40;
+    g.vy = 100;
+    g.oxygen = 10;
+    g.enemies = [enemy(g, HALF_H + ENEMY_R - 1)];
+    step(g, {});
+    return g.oxygen;
+  };
+  assert.ok(Math.abs(air(zone(2)) - air([]) - 2) < 1e-9);
+});
+
+test('sin sello no hay puerta; con él, un piso entero a 700 m y ninguno debajo', () => {
+  for (let seed = 0; seed < 50; seed++) {
+    const rows = seal => {
+      const g = createGame(seed, levels, all, { seal });
+      g.y = 1;
+      step(g, {}, 500 * TILE);
+      return g.rows;
+    };
+    const open = rows(false), sealed = rows(true);
+    assert.ok([...open.values()].every(tiles => tiles.some(t => !t) && !tiles.some(t => t?.door)));
+    assert.ok([...open.keys()].some(row => row > DOOR / 2));
+    assert.equal(Math.max(...sealed.keys()), DOOR / 2);
+    assert.ok(sealed.get(DOOR / 2).length === COLS && sealed.get(DOOR / 2).every(t => t?.door));
+    const keys = [...sealed.keys()];
+    assert.ok(keys.at(-1) - keys.at(-2) >= 3, `semilla ${seed}`);
+  }
+});
+
+test('tocar la puerta es victoria, también si en ese paso se acaba el aire', () => {
+  const g = onFloor(all, { seal: true }, { door: true }, DOOR / 2);
+  g.oxygen = 1e-6;
+  step(g, {});
+  assert.deepEqual([g.won, g.over, g.depth], [true, true, DOOR]);
+});
+
+test('forjar pide las 15 reliquias y los siete minerales, una vez por vuelta', () => {
+  assert.deepEqual(SEAL_PRICE.map(([m]) => m), MINERALS.map((_, i) => i));
+  const rich = relics => parseSave(JSON.stringify({ relics, minerals: MINERALS.map(() => 1000) }));
+  assert.ok(!forgeSeal(rich(all.slice(1))));
+  const poor = rich(all);
+  poor.minerals[6] = SEAL_PRICE[6][1] - 1;
+  assert.ok(!forgeSeal(poor));
+  assert.equal(poor.minerals[0], 1000);
+  const save = rich(all);
+  assert.ok(forgeSeal(save));
+  assert.ok(!forgeSeal(save));
+  assert.equal(save.minerals[0], 1000 - SEAL_PRICE[0][1]);
+  recordRun(save, [], [], 100); // morir no quita el sello
+  assert.ok(parseSave(JSON.stringify(save)).seal);
+});
+
+test('la victoria consume el sello, guarda lo recogido y cuenta una sola vez', () => {
+  const save = parseSave(JSON.stringify({ relics: all, seal: true }));
+  assert.ok(recordRun(save, [3], [3], DOOR, [], { round: 0, won: true }));
+  assert.ok(!recordRun(save, [1], [1], DOOR, [], { round: 0, won: true })); // otra pestaña con su propio sello
+  assert.deepEqual([save.seal, save.sealed, completedRounds(save), save.minerals[0], save.best], [false, true, 1, 4, DOOR]);
+  assert.ok(!forgeSeal(Object.assign(save, { minerals: MINERALS.map(() => 1000) })));
+});
+
+test('la vuelta nueva borra niveles y minerales, conserva lo demás y no admite descensos ni confirmaciones viejas', () => {
+  const save = parseSave(JSON.stringify({ relics: all, sealed: true, best: 800, lastDay: '2026-12-23', minerals: [9], levels: { pick: 4 } }));
+  assert.ok(newRound(save, 0));
+  assert.ok(!newRound(save, 0));
+  assert.deepEqual([save.round, save.sealed, save.minerals[0], save.levels.pick], [1, false, 0, 0]);
+  assert.deepEqual([save.best, save.relics.length, save.lastDay, completedRounds(save)], [800, 15, '2026-12-23', 1]);
+  assert.ok(!recordRun(save, [50], [50], 900, [], { round: 0, won: true }));
+  assert.deepEqual([save.minerals[0], save.sealed, save.best], [0, false, 900]);
+});
+
+test('la protección contra confirmaciones viejas sigue pasada la vuelta 99', () => {
+  const save = parseSave(JSON.stringify({ relics: all, sealed: true, round: 99 }));
+  assert.ok(newRound(save, 99));
+  assert.equal(parseSave(JSON.stringify(save)).round, 100);
+});
+
+test('cada vuelta endurece el pozo y da más mineral', () => {
+  const first = createGame(1, levels, all), second = createGame(1, levels, all, { round: 1 });
+  assert.ok(second.hard > first.hard && second.yield > first.yield);
+  assert.ok(createGame(1, levels, all, { round: 99 }).hard < 2 * first.hard, 'la vuelta más alta no llega al doble');
+  const mined = round => {
+    const g = onFloor([], { round }, { ore: true, mineral: 0, hp: 0.001 });
+    for (let i = 0; i < 4; i++) {
+      g.rows.set(5, Array.from({ length: COLS }, () => ({ ore: true, mineral: 0, hp: 0.001 })));
+      g.y = 5 * TILE - HALF_H - 0.01;
+      step(g, {});
+    }
+    return g.minerals[0];
+  };
+  assert.deepEqual([mined(0), mined(1), mined(4)], [4, 5, 8]);
+});
+
+test('los guardados anteriores o dañados no inventan sello ni vueltas', () => {
+  for (const raw of ['{}', '{"seal":true,"sealed":true}', '{"seal":"si","round":-3}', '{"round":1.5}']) {
+    const save = parseSave(raw);
+    assert.deepEqual([save.seal, save.sealed, save.round], [false, false, 0]);
+  }
+  assert.ok(!parseSave(JSON.stringify({ relics: all, seal: true, sealed: true })).seal);
+});

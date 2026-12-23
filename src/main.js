@@ -1,0 +1,466 @@
+import { createGame, step, STEP, DOOR, PERKS, activePerks, statBonus, doorNear, UPGRADES, MINERALS, cost } from './game.js';
+import {
+  load, update, storageOk, dayKey, seedFor, canPlay, nextRunAt, startRun, recordRun, buy,
+  forgeSeal, newRound, completedRounds, SEAL_PRICE,
+} from './save.js';
+import { RELICS, ENDING, NEW_ROUND } from './lore.js';
+import { PALETTE, WALLS, ORE_ICONS, UPGRADE_ICONS, RELIC_ICONS, RELIC_SHADOWS, ZONE_NAMES, zoneAt } from './art.js';
+import { resize, render, drawTitle, drawSeal, drawHelmet, drawEnding, DEATH_TIME } from './scene.js';
+import {
+  initAudio, createWatcher, setScene, setDoor, endingScene, sfx, die, prefs, setPref, ZONE_SCENES,
+} from './audio.js';
+
+// shortcut: límite diario desactivado para probar el juego; poner a true antes de publicar.
+const DAILY_LIMIT = false;
+
+const $ = selector => document.querySelector(selector);
+const canvas = $('canvas');
+const menu = $('#menu');
+const live = $('#live');
+const listMinerals = counts => counts.flatMap((n, i) => (n ? [`${MINERALS[i].name} ${n}`] : [])).join(', ');
+
+for (const [name, color] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${name}`, color);
+$('meta[name="theme-color"]').content = PALETTE.night;
+menu.style.backgroundImage = `url(${WALLS[3].toDataURL()})`;
+drawTitle($('#title'));
+
+initAudio();
+
+let game = null;
+let watcher = null; // compara la partida antes y después de cada paso para saber qué suena
+let viewHeight = 640;
+let lastTime = 0;
+let pending = 0;
+let raf = 0;
+let dying = null; // { t, calm } mientras dura la secuencia de muerte
+let ending = null; // { line, at } mientras se cuenta el final
+let held = false; // tras morir, las teclas que siguen pulsadas solo repiten: no cuentan
+const taps = new Set(); // punteros que bajaron ya durante la secuencia
+
+const KEYS = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'jet', KeyW: 'jet', Space: 'jet' };
+const ZONES = ['left', 'right', 'jet'];
+const keys = new Set();
+const pointers = new Map();
+
+// Los botones de sonido no mueven al minero ni saltan la muerte.
+const onSound = e => Boolean(e.target.closest?.('#sound'));
+for (const button of document.querySelectorAll('#sound button')) {
+  const name = button.dataset.pref;
+  const show = () => button.setAttribute('aria-pressed', prefs[name]);
+  const toggle = () => {
+    setPref(name, !prefs[name]);
+    show();
+    sfx('button');
+  };
+  button.onclick = e => {
+    toggle();
+    // Suelta el foco para que Espacio vuelva al jetpack o a saltar la muerte; con teclado, en el menú lo conserva.
+    if (e.detail || game) button.blur();
+  };
+  // El navegador no genera click para un segundo dedo (mientras el primero juega).
+  button.onpointerup = e => {
+    if (!e.isPrimary && button.contains(document.elementFromPoint(e.clientX, e.clientY))) toggle();
+  };
+  show();
+}
+
+addEventListener('keydown', e => {
+  if (onSound(e) && (e.code === 'Space' || e.code === 'Enter')) return;
+  if (ending) {
+    if (e.ctrlKey || e.metaKey || e.altKey || /^(Tab|Shift|Escape|F\d+)$/.test(e.key)) return; // del navegador
+    e.preventDefault();
+    if (!e.repeat) advanceEnding(); // una tecla que ya venía pulsada no cuenta
+    return;
+  }
+  if (e.repeat && held) return e.preventDefault();
+  held = false;
+  if (dying) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // atajos del navegador
+    if (KEYS[e.code] || e.code === 'Enter') e.preventDefault();
+    held = true;
+    return endDeath();
+  }
+  if (!game || !KEYS[e.code]) return;
+  e.preventDefault();
+  keys.add(e.code);
+});
+addEventListener('keyup', e => {
+  if (ending && e.code === 'Space' && !onSound(e)) e.preventDefault(); // soltar Espacio no pulsa el botón del final
+  keys.delete(e.code);
+});
+const releaseAll = () => { keys.clear(); pointers.clear(); };
+addEventListener('blur', releaseAll);
+// Se salta al soltar un toque nuevo; el que ya estaba apoyado al morir no cuenta.
+addEventListener('pointerdown', e => { if (dying && !onSound(e)) taps.add(e.pointerId); });
+addEventListener('pointerup', e => { if (dying && taps.has(e.pointerId)) endDeath(); });
+
+// Una pulsación que empezó antes de aparecer una pantalla o un botón no lo pulsa al levantarse.
+const down = new Set();
+const stale = new Set();
+let staleClick = false; // el click llega justo después de su pointerup
+const expirePresses = () => down.forEach(id => stale.add(id));
+addEventListener('pointerdown', e => { down.add(e.pointerId); stale.delete(e.pointerId); }, true);
+for (const type of ['pointerup', 'pointercancel']) {
+  addEventListener(type, e => { down.delete(e.pointerId); staleClick = stale.delete(e.pointerId); }, true);
+}
+addEventListener('click', e => {
+  if (!staleClick || !e.detail) return; // sin detail: teclado o lector de pantalla
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+
+function trackPointer(e) {
+  const box = canvas.getBoundingClientRect();
+  const zone = Math.floor((e.clientX - box.left) / box.width * ZONES.length);
+  pointers.set(e.pointerId, ZONES[Math.max(0, Math.min(ZONES.length - 1, zone))]);
+}
+canvas.addEventListener('pointerdown', e => { trackPointer(e); canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => { if (pointers.has(e.pointerId)) trackPointer(e); });
+for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => pointers.delete(e.pointerId));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+function readInput() {
+  const active = new Set([...pointers.values(), ...[...keys].map(code => KEYS[code])]);
+  return { left: active.has('left'), right: active.has('right'), jet: active.has('jet') };
+}
+
+new ResizeObserver(([entry]) => {
+  // Píxeles reales del dispositivo: así cada píxel de arte mide lo mismo.
+  const size = (real, css) => {
+    const estimate = Math.round(css * devicePixelRatio);
+    return Math.abs(real - estimate) <= 2 ? real : estimate; // al emular móviles, Chrome informa mal
+  };
+  const real = entry.devicePixelContentBoxSize?.[0];
+  canvas.width = size(real?.inlineSize, canvas.clientWidth);
+  canvas.height = size(real?.blockSize, canvas.clientHeight);
+  viewHeight = resize(canvas.width, canvas.height);
+  if (game) draw();
+}).observe(canvas);
+
+function draw(input = readInput()) {
+  render(canvas, game, ZONES.map(zone => input[zone]), lastTime / 1000, dying);
+}
+
+function frame(time) {
+  // Con tope: al ocultar la pestaña, la partida y la muerte siguen donde estaban.
+  const elapsed = Math.max(0, Math.min(0.1, (time - lastTime) / 1000));
+  lastTime = time;
+  if (dying) return dyingFrame(elapsed);
+  pending += elapsed;
+  const { depth } = game;
+  const before = [...game.minerals];
+  const relicsBefore = game.relics.length;
+  const input = readInput();
+  for (; pending >= STEP && !game.over; pending -= STEP) {
+    watcher.before(game);
+    step(game, input, viewHeight);
+    for (const { name, arg } of watcher.after(game)) sfx(name, arg);
+  }
+  // Por la profundidad máxima: en el límite de dos zonas la música no va y viene.
+  setScene(ZONE_SCENES[Math.round(zoneAt(game.depth))]);
+  setDoor(doorNear(game));
+  draw(input);
+  const gained = game.minerals.map((n, i) => n - before[i]);
+  const relics = game.relics.slice(relicsBefore);
+  if (gained.some(Boolean)) live.textContent = listMinerals(game.minerals);
+  if (relics.length) live.textContent = `Reliquia encontrada: ${relics.map(i => RELICS[i].name).join(', ')}`;
+  let sealed = false;
+  if (gained.some(Boolean) || relics.length || game.depth !== depth || game.over) {
+    sealed = update(save => recordRun(save, gained, game.minerals, game.depth, game.relics, { round: game.round, won: game.won }));
+  }
+  // No es una muerte: ya está guardado. Si otra pestaña ya había sellado o reiniciado, no hay final que contar.
+  if (game.won) {
+    if (sealed) return startEnding();
+    sfx('jet', false); // sin final ni muerte, nadie más lo apaga
+    return endDeath();
+  }
+  if (game.over) startDeath();
+  raf = requestAnimationFrame(frame);
+}
+
+// ▶ EMPIEZA LA MUERTE: ya está todo guardado y la simulación no vuelve a avanzar.
+function startDeath() {
+  dying = { t: 0, calm: matchMedia('(prefers-reduced-motion: reduce)').matches };
+  held = true;
+  taps.clear();
+  releaseAll();
+  die(DEATH_TIME[dying.calm ? 'calm' : 'full']);
+  live.textContent = 'Sin aire.';
+}
+
+function dyingFrame(elapsed) {
+  dying.t += elapsed;
+  if (dying.t >= DEATH_TIME[dying.calm ? 'calm' : 'full']) return endDeath();
+  draw();
+  raf = requestAnimationFrame(frame);
+}
+
+// ■ APARECE EL MENÚ: al terminar la secuencia o al saltarla.
+function endDeath() {
+  cancelAnimationFrame(raf);
+  game = dying = null;
+  releaseAll();
+  returnToMenu();
+}
+
+function returnToMenu() {
+  setScene('title');
+  // Mientras aparece no responde: ni el toque que salta ni uno de jugar deben pulsar un botón.
+  menu.inert = true;
+  menu.classList.add('arrive');
+  showMenu();
+  menu.scrollTop = 0;
+  live.textContent = $('#summary').textContent;
+  setTimeout(() => {
+    expirePresses();
+    menu.inert = false;
+    menu.focus({ preventScroll: true }); // Tab lleva a «Descender»; Espacio no empieza otro sin querer
+  }, 400);
+}
+
+// ★ EL FINAL: una frase tras otra, y al menú.
+function startEnding() {
+  game = null;
+  expirePresses();
+  releaseAll();
+  ending = { line: -1, at: -Infinity, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, rounds: completedRounds(load()) };
+  $('#ending').hidden = false;
+  $('#ending').focus({ preventScroll: true });
+  advanceEnding();
+  if (!ending.calm) raf = requestAnimationFrame(endingFrame);
+}
+
+// Con movimiento reducido, cada estampa se pinta una vez y ya terminada.
+function drawScene() {
+  const t = ending.calm ? 99 : (performance.now() - ending.at) / 1000;
+  drawEnding($('#ending canvas'), ending.line, t, ending.rounds);
+}
+
+function endingFrame() {
+  if (!ending) return;
+  drawScene();
+  raf = requestAnimationFrame(endingFrame);
+}
+
+function advanceEnding() {
+  // La pausa evita saltarse una frase con el toque que aún venía de jugar.
+  if (performance.now() - ending.at < 600) return;
+  ending = { ...ending, line: ending.line + 1, at: performance.now() };
+  if (ending.line < ENDING.length) {
+    $('#ending span').textContent = live.textContent = ENDING[ending.line];
+    $('#ending').classList.toggle('dawn', ending.line === ENDING.length - 1);
+    drawScene();
+    endingScene(ending.line);
+    return;
+  }
+  cancelAnimationFrame(raf);
+  ending = null;
+  $('#ending').hidden = true;
+  returnToMenu();
+}
+$('#ending').onclick = advanceEnding; // toque, ratón y lector de pantalla
+// Con la pestaña oculta el sonido se detiene: el reloj de la estampa también, para que sigan a la vez.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = performance.now();
+  else if (ending) ending.at += performance.now() - hiddenAt;
+});
+
+function start() {
+  const day = dayKey(new Date());
+  if (!update(save => startRun(save, day, DAILY_LIMIT))) return showMenu();
+  const { levels, relics, round, seal } = load();
+  game = createGame(DAILY_LIMIT ? seedFor(day) : Date.now(), levels, relics, { round, seal });
+  watcher = createWatcher(relics);
+  sfx('button');
+  setScene(ZONE_SCENES[0]);
+  menu.hidden = true;
+  menu.classList.remove('arrive');
+  live.textContent = '';
+  pending = 0;
+  lastTime = performance.now();
+  raf = requestAnimationFrame(frame);
+}
+
+const oreUrls = ORE_ICONS.map(icon => icon.toDataURL());
+const oreImage = (i, alt) => Object.assign(new Image(), { src: oreUrls[i], alt, title: alt, className: 'ore' });
+const span = (className, content) => Object.assign(document.createElement('span'), { className, textContent: content });
+// Lo que solo se ve: los lectores de pantalla ya tienen su propio texto.
+const visual = (className, content) => {
+  const node = span(className, content);
+  node.ariaHidden = 'true';
+  return node;
+};
+
+// Una línea del precio: mineral, cuánto pide y cuánto falta.
+function priceLine([mineral, amount], owned) {
+  const missing = amount - owned;
+  const { name } = MINERALS[mineral];
+  const state = span('state', '');
+  if (missing > 0) state.append(span('sr', ', falta '), visual('', 'faltan '), String(missing));
+  else state.append(visual('', 'listo'));
+  const line = span(missing > 0 ? 'missing' : 'enough', '');
+  line.append(oreImage(mineral, name), visual('name', name), span('amount', amount), state);
+  return line;
+}
+
+const stockCounts = MINERALS.map(({ name }, i) => {
+  const item = document.createElement('li');
+  const amount = document.createElement('b');
+  item.append(oreImage(i, ''), span('', name), amount);
+  $('#inventory').append(item);
+  return amount;
+});
+
+const shopButtons = Object.keys(UPGRADES).map(id => {
+  const button = document.createElement('button');
+  button.innerHTML = '<span class="slot"><img class="icon" alt=""></span><span class="what"><b></b><small></small></span><span class="price"></span>';
+  button.querySelector('.icon').src = UPGRADE_ICONS[id].toDataURL();
+  button.onclick = () => {
+    if (update(save => buy(save, id))) sfx('buy');
+    showMenu();
+  };
+  $('#shop').append(button);
+  return [id, button];
+});
+
+const relicUrls = RELIC_ICONS.map(icon => icon.toDataURL());
+const shadowUrls = RELIC_SHADOWS.map(icon => icon.toDataURL());
+
+// Una ficha del Diario: la pieza y su historia, o su silueta y dónde buscarla.
+function relicCard({ zone, name, text }, i, found) {
+  const item = document.createElement('li');
+  item.className = `zone${zone}${found ? '' : ' unknown'}`;
+  const art = new Image();
+  art.src = (found ? relicUrls : shadowUrls)[i];
+  art.alt = '';
+  const slot = span('slot', '');
+  slot.append(art);
+  item.append(slot, span('name', found ? name : 'Sin encontrar'), span('zone', ZONE_NAMES[zone]));
+  if (found) item.append(span('text', text));
+  return item;
+}
+
+function showJournal(found) {
+  const perks = activePerks(found);
+  $('#perks').replaceChildren(...PERKS.map((perk, zone) => {
+    const got = RELICS.filter((relic, i) => relic.zone === zone && found.includes(i)).length;
+    const item = document.createElement('li');
+    item.className = `zone${zone}${perks[zone] ? ' on' : ''}`;
+    item.append(
+      span('name', ZONE_NAMES[zone]), span('badge', perks[zone] ? 'Activa' : 'Pendiente'),
+      span('text', perk), span('count', `${got} de 3 reliquias`),
+    );
+    return item;
+  }));
+  // Una casilla por reliquia, a la vista aunque el Diario esté cerrado.
+  const progress = visual('progress', '');
+  progress.append(...RELICS.map((_, i) => span(found.includes(i) ? 'got' : '', '')));
+  $('#journal summary').replaceChildren(`Diario: ${found.length} de ${RELICS.length} reliquias`, progress);
+  $('#journal ol').replaceChildren(...RELICS.map((relic, i) => relicCard(relic, i, found.includes(i))));
+}
+
+function refreshStart(save) {
+  const now = new Date();
+  const ready = !DAILY_LIMIT || canPlay(save, dayKey(now));
+  const minutes = Math.ceil((nextRunAt(save) - now) / 60000);
+  $('#start').disabled = !ready;
+  $('#start').textContent = ready ? 'Descender' : `Próximo descenso en ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+// El sello: no se enseña nada hasta tener todas las reliquias.
+function showGoal(save) {
+  const rounds = completedRounds(save);
+  $('#rounds').hidden = !rounds;
+  if (rounds) {
+    drawHelmet($('#rounds canvas'), rounds);
+    $('#rounds p').textContent = `Vueltas completadas: ${rounds}`;
+  }
+  $('#goal').hidden = save.relics.length < RELICS.length;
+  if ($('#goal').hidden) return;
+  const pending = !save.seal && !save.sealed;
+  const ready = SEAL_PRICE.map(([mineral, amount]) => !pending || save.minerals[mineral] >= amount);
+  drawSeal($('#seal'), ready, !pending);
+  $('#goal').classList.toggle('forged', !pending);
+  $('#goal .badge').textContent = save.sealed ? 'Puerta sellada' : save.seal ? 'Sello forjado'
+    : `Sin forjar: ${ready.filter(Boolean).length} de ${ready.length} minerales`;
+  $('#goal p').textContent = save.sealed ? 'La puerta está sellada. Puedes seguir bajando.'
+    : save.seal ? `Llevas el sello. La puerta está a ${DOOR} m.`
+      : `Forja el sello y llévalo a la puerta, a ${DOOR} m.`;
+  $('#goal .price').hidden = $('#forge').hidden = !pending;
+  $('#goal .price').replaceChildren(...SEAL_PRICE.map(part => priceLine(part, save.minerals[part[0]])));
+  $('#forge').disabled = SEAL_PRICE.some(([mineral, amount]) => save.minerals[mineral] < amount);
+  $('#restart').hidden = !save.sealed;
+}
+
+// El botón pulsado desaparece: el foco pasa al sello y se anuncia lo que ha pasado.
+function goalDone(sound, message) {
+  sfx(sound);
+  showMenu();
+  $('#goal').focus({ preventScroll: true });
+  live.textContent = message;
+}
+
+$('#forge').onclick = () => {
+  if (update(forgeSeal)) goalDone('forge', `Sello forjado. Llévalo a la puerta, a ${DOOR} m.`);
+  else showMenu();
+};
+
+let askedRound = 0; // la vuelta que se veía al preguntar
+let arming = 0;
+const yes = $('#again [value="yes"]');
+$('#again p').textContent = NEW_ROUND;
+$('#restart').onclick = () => {
+  const save = load();
+  askedRound = save.round;
+  const sum = values => values.reduce((total, n) => total + n, 0);
+  $('#lost-levels').textContent = sum(Object.values(save.levels));
+  $('#lost-minerals').textContent = sum(save.minerals);
+  // Un doble toque sobre «Empezar otra vuelta» no llega a confirmar: el «sí» tarda un momento en activarse.
+  yes.disabled = true;
+  clearTimeout(arming);
+  arming = setTimeout(() => { expirePresses(); yes.disabled = false; }, 900);
+  $('#again').returnValue = '';
+  $('#again').showModal();
+};
+$('#again').onclose = () => {
+  if ($('#again').returnValue !== 'yes') return;
+  if (update(save => newRound(save, askedRound))) goalDone('round', 'Empieza otra vuelta.');
+  else showMenu();
+};
+
+function showMenu() {
+  const save = load();
+  const bonus = statBonus(save.relics);
+  menu.hidden = false;
+  const found = listMinerals(save.last.minerals);
+  const relics = save.last.relics.map(i => ` Reliquia: ${RELICS[i].name}.`).join('');
+  $('#summary').textContent = save.lastDay
+    ? `Último descenso: ${save.last.depth} m, ${found || 'sin minerales'}.${relics} Récord: ${save.best} m.`
+    : 'Un descenso al día. Aprovéchalo.';
+  stockCounts.forEach((amount, i) => {
+    amount.textContent = save.minerals[i];
+    amount.parentElement.classList.toggle('none', !save.minerals[i]);
+  });
+  $('#warning').textContent = storageOk ? '' : 'El navegador no permite guardar: perderás el progreso al cerrar.';
+  for (const [id, button] of shopButtons) {
+    const { name, value, label } = UPGRADES[id];
+    const level = save.levels[id];
+    button.querySelector('b').textContent = `${name} ${level + 1}`;
+    // Dos trozos: si no caben, parten por la flecha.
+    const show = l => label(value(l) + (bonus[id] ?? 0));
+    button.querySelector('small').replaceChildren(span('', `${show(level)} →`), ' ', span('', show(level + 1)));
+    const price = cost(id, level);
+    button.querySelector('.price').replaceChildren(...price.map(part => priceLine(part, save.minerals[part[0]])));
+    button.disabled = price.some(([mineral, amount]) => save.minerals[mineral] < amount);
+  }
+  showJournal(save.relics);
+  showGoal(save);
+  refreshStart(save);
+}
+
+$('#start').onclick = start;
+$('#journal summary').onclick = () => sfx('button'); // al abrirlo y al cerrarlo
+setInterval(() => { if (!game) refreshStart(load()); }, 1000);
+addEventListener('storage', () => { if (!game && !ending) showMenu(); });
+showMenu();

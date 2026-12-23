@@ -1,0 +1,23 @@
+# POZO
+
+Incremental minimalista de navegador. Un minero cae por un pozo una vez al día: pica vetas, esquiva o aplasta enemigos, mejora su equipo para llegar más hondo y desentierra las reliquias de quienes excavaron antes.
+
+No hay monedas: las mejoras piden minerales concretos. Cuanto más hondo, mejores son (cobre, hierro, plata, oro, amatista, obsidiana y rubí infernal).
+
+El jetpack gasta el mismo aire con el que se respira. Las mejoras son pico, jetpack, linterna, traje, oxígeno, botas, casco y cesta. En cada zona hay tres reliquias, una como mucho por descenso; las encontradas se leen en el Diario del menú. Completar las tres de una zona da una ventaja permanente.
+
+Reunirlas todas abre un último objetivo y, después, la opción de empezar otra vuelta en un pozo más duro y con más mineral.
+
+## Jugar en local
+`npm start` y abre http://localhost:8000. Desde un móvil en la misma red, usa la IP del ordenador. Necesita Python 3; no hay nada que instalar.
+
+- Teclado: flechas o A/D para moverse; arriba, W o espacio para el jetpack.
+- Táctil: el tercio izquierdo mueve a la izquierda, el central a la derecha y el derecho activa el jetpack.
+
+Para repetir el descenso mientras desarrollas, borra la partida en la consola: `localStorage.removeItem('pozo')` y recarga.
+
+## Desarrollo
+`npm test` ejecuta los tests (Node 22 o posterior). El flujo con los agentes `developer`, `designer`, `sound`, `reviewer` y `tester` está en [AGENTS.md](AGENTS.md).
+
+## Publicar
+Es una web estática: sirve la carpeta tal cual, por ejemplo con GitHub Pages.

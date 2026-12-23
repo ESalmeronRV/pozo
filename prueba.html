@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>POZO: partida de prueba</title>
+<!-- Solo para probar el final; borrar antes de publicar. Cada dirección (localhost, 127.0.0.1, la IP) tiene su propia partida. -->
+<script type="module">
+  if (location.hostname === 'localhost') document.body.textContent = 'Ábrela en http://127.0.0.1:8000/prueba.html para no tocar tu partida.';
+  else if (localStorage.getItem('pozo') && !confirm('Se borrará la partida guardada en esta dirección. ¿Seguir?')) location.replace('./');
+  else {
+    const { UPGRADES, MINERALS } = await import('./src/game.js');
+    const { RELICS } = await import('./src/lore.js');
+    localStorage.setItem('pozo', JSON.stringify({
+      relics: RELICS.map((_, i) => i),
+      minerals: MINERALS.map(() => 200),
+      levels: Object.fromEntries(Object.keys(UPGRADES).map(id => [id, 14])),
+    }));
+    location.replace('./');
+  }
+</script>
+<body></body>
