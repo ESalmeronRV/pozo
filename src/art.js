@@ -316,10 +316,11 @@ const ORE_STYLES = [
   },
 ];
 
-// Materia oscura: un agujero con su anillo. Va aparte: no es uno de los siete del sello.
+// Materia oscura: un aspa de cuatro puntas con el corazón negro. No es redonda, para no parecer un agujero negro.
+// Va aparte: no es uno de los siete del sello.
 const WILD_STYLE = {
-  colors: [P.white, P.lava3, P.void], rim: P.magenta, glint: P.holeRim,
-  mask: ['..oo#..', '.oxxx#.', 'oxxxxx#', 'oxxxxx#', '#xxxxx#', '.#xxx#.', '..###..'],
+  colors: [P.white, P.magenta, P.void], glint: P.holeRim,
+  mask: ['##...##', '###.###', '.##x##.', '..xox..', '.##x##.', '###.###', '##...##'],
 };
 const ALL_ORES = [...ORE_STYLES, WILD_STYLE]; // en el orden de STOCK
 
@@ -692,16 +693,17 @@ const greatEye = paint(66, 36, ({ rect, disc }) => {
   rect(32, 8, 3, 20, P.bgCosmosLit);
 });
 
-// Horizonte: agujero negro con su disco, y lo que queda de la mina estirado hacia él.
+// Horizonte: agujero negro lejano, apagado y sin borde continuo para no confundirlo con los que atraen;
+// y lo que queda de la mina estirado hacia él.
 const blackHole = paint(84, 60, ({ dot, disc }) => {
   const orbit = front => {
-    for (let i = 0; i < 700; i++) {
-      const t = i / 350 * Math.PI, r = 24 + hash(i, 81) * 17;
-      if (Math.sin(t) > 0 === front) dot(42 + Math.cos(t) * r, 30 + Math.sin(t) * r * 0.25 - Math.cos(t) * r * 0.2, i % 3 ? P.bgHoleFar : P.bgHoleLit);
+    for (let i = 0; i < 500; i++) {
+      const t = i / 250 * Math.PI, r = 18 + hash(i, 81) * 23;
+      if (Math.sin(t) > 0 === front) dot(42 + Math.cos(t) * r, 30 + Math.sin(t) * r * 0.25 - Math.cos(t) * r * 0.2, P.bgHoleFar);
     }
   };
   orbit(false);
-  disc(42, 30, 18, P.bgHoleLit); disc(42, 30, 16, P.void);
+  disc(42, 30, 13, P.bgHoleFar); disc(42, 30, 12, P.void);
   orbit(true);
 });
 const tornBeam = paint(74, 80, ({ c }) => {
@@ -801,7 +803,11 @@ export function markLine(i) {
 }
 
 // Vencido el Devorador, su ojo ocupa la lámpara.
-export const helmet = (marks, slain) => paint(56, 36, ({ rect, line }) => {
+const TROPHY = sprite([
+  '....kkkkkk....', '..kkppppppkk..', '.kpllrrrrllpk.', 'kplwlrkkrlllpk',
+  'kplllrkkrlllpk', '.kpllrrrrllpk.', '..kkppppppkk..', '....kkkkkk....',
+]);
+export const helmet = (marks, slain) => paint(56, 36, ({ rect, line, c }) => {
   const half = y => Math.round(25 * Math.sqrt(1 - ((27 - y) / 25) ** 2));
   for (let y = 3; y < 28; y++) rect(27 - half(y), y - 1, half(y) * 2 + 2, 2, P.void); // contorno primero
   for (let y = 3; y < 28; y++) {
@@ -811,10 +817,12 @@ export const helmet = (marks, slain) => paint(56, 36, ({ rect, line }) => {
   }
   rect(16, 5, 9, 1, P.lava4);
   rect(12, 7, 4, 1, P.lava4);
-  rect(22, 0, 12, 7, P.void); // lámpara
-  rect(23, 1, 10, 5, P.bone1);
-  rect(25, 2, 6, 3, P.lava4);
-  if (slain) { rect(23, 1, 10, 5, P.lava3); rect(24, 2, 8, 3, P.void); rect(27, 2, 2, 3, P.red); }
+  if (slain) c.drawImage(TROPHY, 21, 0);
+  else {
+    rect(22, 0, 12, 7, P.void); // lámpara
+    rect(23, 1, 10, 5, P.bone1);
+    rect(25, 2, 6, 3, P.lava4);
+  }
   rect(0, 27, 56, 7, P.void);
   rect(1, 28, 54, 5, P.earth4);
   rect(1, 28, 54, 1, P.lava4);

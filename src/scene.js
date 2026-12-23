@@ -168,11 +168,16 @@ function drawTiles(g, camera, time) {
         return;
       }
       const x = offset + col * CELL;
-      if (tile.gate) { // el piso que guarda el Devorador: entero, sin veta y con luz propia
+      if (tile.gate) { // el piso que guarda el Devorador: unas fauces cerradas, sin veta y con luz propia
         image(TILES[6][col % 3], x, y);
         fill(x, y, CELL, 3, P.white);
-        fill(x + 9, y + 6, 2, 9, P.holeRim);
-        fill(x + 6, y + 9, 8, 2, P.holeRim);
+        for (let i = 0; i < 4; i++) {
+          const long = (col + i) % 2 ? 3 : 0;
+          fill(x + i * 5, y + 3, 5, 2, P.holeRim);
+          fill(x + i * 5 + 1, y + 5, 3, 2 + long, P.bone3);
+          fill(x + i * 5 + 2, y + 7 + long, 1, 2, P.bone3);
+        }
+        fill(x, y + CELL - 3, CELL, 1, P.holeLip);
         return;
       }
       const zone = pickZone(row * 2, hash(col, row));
@@ -558,15 +563,45 @@ function inflow(x, y, reach, time, n) {
 
 const EMBER = [P.lava3, P.lava4, P.magenta, P.white];
 
+// Brazos en espiral que se meten en el agujero: lo que distingue al que atrae de los dibujados en el fondo.
+function spiral(x, y, time) {
+  for (let arm = 0; arm < 3; arm++) {
+    for (let s = 0; s < 1; s += 0.05) {
+      const a = arm * Math.PI * 2 / 3 + s * 2.6 + time * 3, r = 11 + s * 20;
+      const size = s < 0.45 ? 2 : 1;
+      fill(x + Math.round(Math.cos(a) * r), y + Math.round(Math.sin(a) * r), size, size, s < 0.3 ? P.holeRim : s < 0.65 ? P.magenta : P.holeLip);
+    }
+  }
+}
+
 function drawHoles(g, camera, time) {
   for (const hole of g.holes) {
     const x = offset + Math.round(hole.x / ART), y = Math.round(hole.y / ART) - camera;
     if (y < -60 || y > height + 60) continue;
     inflow(x, y, HOLE_REACH / ART, time, 26);
+    spiral(x, y, time);
     accretion(x, y, 9, time, false, EMBER);
     solid(x, y, 9, P.holeRim);
-    solid(x, y, 8, P.void);
+    solid(x, y, 7, P.void);
     accretion(x, y, 9, time, true, EMBER);
+  }
+}
+
+// Fauces: se entreabren al moverse y se abren del todo cuando traga o se lanza.
+const GAPE = { sleep: 0, wake: 2, drift: 2, pull: 6, aim: 4, slam: 6, rest: 1, rise: 2, hurt: 4 };
+function maw(x, y, gape, tooth) {
+  const top = y + 6, bottom = y + 8 + gape;
+  for (let row = top; row <= bottom; row++) {
+    const half = row === top || row === bottom ? 8 : 10;
+    fill(x - half, row, half * 2 + 1, 1, gape ? P.lava1 : P.void);
+  }
+  for (const dx of [-7, -3, 1, 5]) {
+    fill(x + dx, top, 3, 1, tooth);
+    fill(x + dx + 1, top + 1, 1, 1, tooth);
+  }
+  for (const dx of [-5, -1, 3]) {
+    fill(x + dx, bottom, 3, 1, tooth);
+    fill(x + dx + 1, bottom - 1, 1, 1, tooth);
   }
 }
 
@@ -586,20 +621,23 @@ function drawBoss(g, camera, time) {
   solid(x, y, r, hurt ? P.white : asleep ? P.holeLip : P.holeRim);
   solid(x, y, r - 2, P.void);
   // El ojo sigue al minero; dormido o herido se cierra, y a medias mientras descansa.
-  const open = asleep || hurt ? 0 : b.state === 'wake' ? Math.min(7, Math.floor(b.t * 7)) : resting ? 3 : 7;
-  if (!open) fill(x - 9, y - 1, 19, 1, hurt ? P.white : P.holeLip);
+  const open = asleep || hurt ? 0 : b.state === 'wake' ? Math.min(6, Math.floor(b.t * 6)) : resting ? 3 : 6;
+  const eye = y - 5;
+  if (!open) fill(x - 9, eye, 19, 1, hurt ? P.red : P.holeLip);
   for (let dy = -open; dy <= open; dy++) {
     const half = Math.round(11 * Math.sqrt(1 - (dy / (open + 1)) ** 2));
-    fill(x - half, y - 1 + dy, half * 2 + 1, 1, P.lava4);
+    fill(x - half, eye + dy, half * 2 + 1, 1, dy > open / 2 ? P.lava3 : P.lava4);
   }
   if (open) {
     const a = Math.atan2(g.y - b.y, g.x - b.x);
-    const px = x + Math.round(Math.cos(a) * 5), py = y - 1 + Math.round(Math.sin(a) * Math.max(0, open - 4));
+    const px = x + Math.round(Math.cos(a) * 5), py = eye + Math.round(Math.sin(a) * Math.max(0, open - 4));
     const tall = Math.min(open, 4);
     fill(px - 2, py - tall, 5, tall * 2 + 1, P.red);
     fill(px, py - tall, 1, tall * 2 + 1, P.void);
+    fill(px - 2, py - tall, 2, 2, P.white); // brillo
   }
   accretion(x, y, r, spin, true, colors);
+  maw(x, y, GAPE[b.state], asleep ? P.holeLip : hurt ? P.white : P.bone3); // por delante del disco, o no se ve
 }
 const BOSS_FLOOR = HORIZON / 2 * CELL;
 

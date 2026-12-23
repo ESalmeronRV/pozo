@@ -423,8 +423,9 @@ const EFFECTS = {
     tone(out, at, { from: 260, to: 90, dur: 0.12, vol: 0.2, type: 'triangle' });
   },
   warp(out, at) {
-    tone(out, at, { from: 300, to: 1200, dur: 0.12, vol: 0.12, type: 'sine' });
-    tone(out, at + 0.08, { from: 1200, to: 420, dur: 0.18, vol: 0.09, type: 'triangle' });
+    const bend = around(1, 0.08);
+    tone(out, at, { from: 300 * bend, to: 1200 * bend, dur: 0.12, vol: 0.12, type: 'sine' });
+    tone(out, at + 0.08, { from: 1200 * bend, to: 420 * bend, dur: 0.18, vol: 0.09, type: 'triangle' });
   },
   // El Devorador avisa: cada estado tiene su sonido, para jugar también de oído.
   boss(out, at, state) {
@@ -432,9 +433,12 @@ const EFFECTS = {
       tone(out, at, { from: 45, to: 160, dur: 1, vol: 0.4, type: 'sawtooth', attack: 0.5 });
       noise(out, at, { dur: 1.1, vol: 0.35, from: 200, to: 1800, attack: 0.7 });
       duck(1.2);
-    } else if (state === 'pull') noise(out, at, { dur: 1.4, vol: 0.22, type: 'bandpass', from: 2400, to: 200, q: 3, attack: 0.3 });
-    else if (state === 'aim') {
-      for (const i of [0, 1, 2]) tone(out, at + i * 0.18, { from: 440 + i * 110, dur: 0.1, vol: 0.16, type: 'pulse25' });
+    } else if (state === 'pull') { // avisos de peligro: la música se aparta
+      noise(out, at, { dur: 1.4, vol: 0.22, type: 'bandpass', from: 2400, to: 200, q: 3, attack: 0.3 });
+      duck(1.2);
+    } else if (state === 'aim') {
+      for (const i of [0, 1, 2]) tone(out, at + i * 0.18, { from: 440 + i * 110, dur: 0.1, vol: 0.22, type: 'pulse25' });
+      duck(0.6);
     } else {
       tone(out, at, { from: 110, to: 30, dur: 0.4, vol: 0.5, type: 'triangle' });
       noise(out, at, { dur: 0.35, vol: 0.4, from: 900, to: 80 });
@@ -446,6 +450,7 @@ const EFFECTS = {
     noise(out, at, { dur: 0.15, vol: 0.3, type: 'highpass', from: 4000 });
     tone(out, at, { from: 220, to: 45, dur: 0.3, vol: 0.4, type: 'triangle' });
     [0, 3, 7, 12].forEach((n, i) => tone(out, at + i * 0.05, { from: hz(root + n), dur: 0.14, vol: 0.15, type: 'pulse25' }));
+    duck(0.4);
   },
   bossDown(out, at) {
     tone(out, at, { from: 200, to: 25, dur: 1.4, vol: 0.5, type: 'sawtooth' });
@@ -456,8 +461,9 @@ const EFFECTS = {
     duck(2);
   },
   jump(out, at) {
-    tone(out, at, { from: 900, to: 60, dur: 0.35, vol: 0.2, type: 'sine' });
-    tone(out, at + 0.3, { from: 120, to: 1400, dur: 0.2, vol: 0.12, type: 'triangle' });
+    const bend = around(1, 0.08);
+    tone(out, at, { from: 900 * bend, to: 60, dur: 0.35, vol: 0.2, type: 'sine' });
+    tone(out, at + 0.3, { from: 120, to: 1400 * bend, dur: 0.2, vol: 0.12, type: 'triangle' });
   },
   // El pico raya el casco.
   mark(out, at) {
@@ -666,6 +672,14 @@ export function setScene(next) {
     // El amanecer se apaga del todo antes de que entre el tema de inicio: no se pisan.
     stopTracks(now, 0.4);
     startScene(next, now + 0.6, 0.3);
+  } else if (next === 'boss') {
+    // La zona se apaga mientras despierta, y su tema entra cuando ya ha rugido.
+    stopTracks(now, 0.8);
+    startScene(next, now + 1, 0.1);
+  } else if (previous === 'boss' && next === 'horizon') {
+    // La fanfarria de la victoria suena sola; el Horizonte llega detrás.
+    stopTracks(now, 0.5);
+    startScene(next, now + 2, 0.8);
   } else {
     stopTracks(now, 0.12);
     if (next) startScene(next, now + 0.1, next === 'dawn' ? 0.6 : 0.1);

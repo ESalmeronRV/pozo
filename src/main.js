@@ -165,7 +165,8 @@ function frame(time) {
     for (const { name, arg } of watcher.after(game)) sfx(name, arg);
   }
   // Por la profundidad máxima: en el límite de dos zonas la música no va y viene.
-  setScene(bossAwake(game) ? 'boss' : ZONE_SCENES[Math.round(zoneAt(game.depth))]);
+  // Vencido el jefe, la profundidad aún es de The Void (su sala está encima): se pasa ya al Horizonte.
+  setScene(bossAwake(game) ? 'boss' : game.bossDown ? 'horizon' : ZONE_SCENES[Math.round(zoneAt(game.depth))]);
   setDoor(doorNear(game));
   draw(input);
   const gained = game.minerals.map((n, i) => n - before[i]);

@@ -33,13 +33,14 @@
   #title { display: block; box-sizing: content-box; width: 280px; margin: 0 auto 12px; border: 2px solid var(--void); box-shadow: 0 0 0 2px var(--earth4); }
   p { margin: 10px 0; color: var(--muted); }
   #summary { color: var(--white); }
-  #omen { color: var(--lava4); }
+  #omen { color: var(--holeRim); background: var(--void); border: 2px solid var(--holeLip); padding: 8px; }
   #warning { color: var(--red); background: var(--void); padding: 8px; }
   #warning:empty { display: none; }
   #inventory { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 0; padding: 8px 10px; list-style: none; background: var(--void); text-align: left; }
   #inventory li { display: flex; align-items: center; gap: 6px; }
   #inventory [hidden] { display: none; }
-  #inventory li:has(+ [hidden]) { grid-column: 1 / -1; }
+  /* El rubí y la materia oscura, cada uno en su renglón: a 320 px «Materia oscura» no cabe en media columna. */
+  #inventory li:nth-child(n+7) { grid-column: 1 / -1; }
   #inventory b { margin-left: auto; font-weight: 400; color: var(--yellow); }
   #inventory .none { color: var(--dim); }
   #inventory .none b { color: var(--dim); }
@@ -65,6 +66,8 @@
   .price > span { display: grid; grid-template-columns: 18px 1fr 4ch 11ch; align-items: center; gap: 6px; position: relative; color: var(--white); }
   .price .amount { text-align: right; color: var(--yellow); }
   .price .state { text-align: right; color: var(--mint); }
+  /* El icono de la materia oscura cabe en el renglón sin hundir la cifra. */
+  .price .state .ore { vertical-align: top; margin: 1px 0; }
   .price .missing .state { color: var(--red); }
   #journal { margin-top: 16px; background: var(--void); border: 2px solid var(--edge); text-align: left; }
   #journal summary { min-height: 56px; padding: 10px; cursor: pointer; }
