@@ -4,6 +4,8 @@ Incremental minimalista de navegador. Un minero cae por un pozo una vez al día:
 
 No hay monedas: las mejoras piden minerales concretos. Cuanto más hondo, mejores son (cobre, hierro, plata, oro, amatista, obsidiana y rubí infernal).
 
+A partir de 700 m empieza The Void: vetas dobles, enemigos con coraza y un pozo sin paredes. A 1000 m espera un jefe, el Devorador; quien lo vence entra en el Horizonte, que no tiene fondo y esconde materia oscura, un comodín que vale por cualquier mineral.
+
 El jetpack gasta el mismo aire con el que se respira. Las mejoras son pico, jetpack, linterna, traje, oxígeno, botas, casco y cesta. En cada zona hay tres reliquias, una como mucho por descenso; las encontradas se leen en el Diario del menú. Completar las tres de una zona da una ventaja permanente.
 
 Reunirlas todas abre un último objetivo y, después, la opción de empezar otra vuelta en un pozo más duro y con más mineral.

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, step, activePerks, statBonus, COLS, TILE, HALF_H, ENEMY_R, DOOR, MINERALS } from '../src/game.js';
-import { parseSave, recordRun, forgeSeal, newRound, completedRounds, SEAL_PRICE } from '../src/save.js';
+import { parseSave, recordRun, forgeSeal, newRound, completedRounds, helmetMarks, startRun, SEAL_PRICE } from '../src/save.js';
 
 const levels = parseSave(null).levels;
 const all = Array.from({ length: 15 }, (_, i) => i);
@@ -54,7 +54,7 @@ test('osario: vencer a un enemigo da el doble de aire', () => {
 test('sin sello no hay puerta; con él, un piso entero a 700 m y ninguno debajo', () => {
   for (let seed = 0; seed < 50; seed++) {
     const rows = seal => {
-      const g = createGame(seed, levels, all, { seal });
+      const g = createGame(seed, levels, all, { seal, open: true });
       g.y = 1;
       step(g, {}, 500 * TILE);
       return g.rows;
@@ -108,6 +108,15 @@ test('la vuelta nueva borra niveles y minerales, conserva lo demás y no admite 
   assert.deepEqual([save.best, save.relics.length, save.lastDay, completedRounds(save)], [800, 15, '2026-12-23', 1]);
   assert.ok(!recordRun(save, [50], [50], 900, [], { round: 0, won: true }));
   assert.deepEqual([save.minerals[0], save.sealed, save.best], [0, false, 900]);
+});
+
+test('el casco gana una raya por descenso y otra al sellar, y las conserva en la vuelta nueva', () => {
+  const save = parseSave(JSON.stringify({ relics: all, seal: true }));
+  startRun(save, '2026-12-23');
+  assert.equal(helmetMarks(save), 1);
+  recordRun(save, [], [], DOOR, [], { round: 0, won: true });
+  newRound(save, 0);
+  assert.equal(helmetMarks(parseSave(JSON.stringify(save))), 2);
 });
 
 test('la protección contra confirmaciones viejas sigue pasada la vuelta 99', () => {

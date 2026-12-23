@@ -77,6 +77,25 @@ test('la reliquia suena una vez al romper su casilla, y picarla se distingue', (
   assert.ok(events.filter(e => e.name === 'pick').every(e => e.arg === true));
 });
 
+test('el Devorador suena una vez al despertar, por golpe y al caer, sin ocho minerales a la vez', () => {
+  const g = onFloor();
+  const watcher = createWatcher();
+  const top = () => Object.assign(g, { x: g.boss.x, y: g.boss.y - 36 - HALF_H, vy: 200, grounded: false });
+  g.boss = { x: g.x, y: g.y, hits: 2, state: 'sleep', t: 0, dir: 1 };
+  assert.equal(count(run(g, watcher, 0), 'boss'), 0);
+  watcher.before(g);
+  g.boss.state = 'wake';
+  assert.deepEqual(watcher.after(g), [{ name: 'boss', arg: 'wake' }]);
+  Object.assign(g.boss, { state: 'rest', t: 0 });
+  top();
+  assert.equal(count(run(g, watcher, 3), 'bossHit'), 1);
+  Object.assign(g.boss, { state: 'rest', t: 0 });
+  g.enemies = [];
+  top();
+  const end = run(g, watcher, 3);
+  assert.deepEqual([count(end, 'bossDown'), count(end, 'ore')], [1, 0]);
+});
+
 test('la veta doble suena una sola vez, distinta de la sencilla', () => {
   const g = onFloor({ ore: true, mineral: 2, hp: 1 });
   g.stats.basket = 1;

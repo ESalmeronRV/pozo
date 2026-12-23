@@ -1,10 +1,10 @@
 // Dibujo de la partida en un lienzo de baja resolución que se amplía sin suavizado.
-import { COLS, TILE, WIDTH, HALF_W, HALF_H, ENEMY_R, depthAt, doorNear } from './game.js';
+import { COLS, TILE, WIDTH, HALF_W, HALF_H, ENEMY_R, VOID, HORIZON, BOSS_R, BOSS_HITS, HOLE_REACH, inVoid, bossAwake, depthAt, doorNear } from './game.js';
 import {
   PALETTE as P, ZONE_NAMES, zoneAt, pickZone, hash, makeCanvas, textSprite, TILES, EDGES, WALLS, DECOR,
   BACKGROUNDS, ORES, ORE_ICONS, ORE_SHADOWS, ORE_GLINTS, ENEMIES, ENEMY_EYES, MINER, MINER_HURT, MINER_BLOCK,
   MINER_DEAD, BUBBLES, PICK, FLAME, HEADFRAME, RELIC_ICONS, RELICS_BURIED, TWINKLE, ICON_AIR, ICON_BURN, ICON_SHIELD,
-  SEAL, SEAL_RINGS, SEAL_GEMS, DOOR_ART, helmet,
+  SEAL, SEAL_RINGS, SEAL_GEMS, DOOR_ART, helmet, visibleMarks, markLine,
 } from './art.js';
 import { RELICS } from './lore.js';
 
@@ -61,7 +61,7 @@ function drawBackground(camera, time) {
   ctx.translate(0, -camera);
   for (let y = Math.floor(camera / 40) * 40; y < camera + height; y += 40) {
     const z = zoneAt((y + 20) / 10);
-    const i = Math.min(3, Math.floor(z));
+    const i = Math.min(BACKGROUNDS.length - 2, Math.floor(z));
     fill(0, y, width, 40, dither(BACKGROUNDS[i], BACKGROUNDS[i + 1], Math.round((z - i) * 16)));
   }
   // Claridad que se cuela desde la superficie, en tres escalones con un tramado corto entre ellos.
@@ -168,6 +168,13 @@ function drawTiles(g, camera, time) {
         return;
       }
       const x = offset + col * CELL;
+      if (tile.gate) { // el piso que guarda el Devorador: entero, sin veta y con luz propia
+        image(TILES[6][col % 3], x, y);
+        fill(x, y, CELL, 3, P.white);
+        fill(x + 9, y + 6, 2, 9, P.holeRim);
+        fill(x + 6, y + 9, 8, 2, P.holeRim);
+        return;
+      }
       const zone = pickZone(row * 2, hash(col, row));
       image(TILES[zone][Math.floor(hash(col, row, 1) * 3)], x, y);
       if (col > 0 && !tiles[col - 1]) fill(x, y, 1, CELL, P.void);
@@ -198,6 +205,18 @@ function enemySprite(e, time, sheet = ENEMIES) {
 
 const enemyX = e => offset + Math.round((e.x - ENEMY_R) / ART);
 const enemyY = (e, camera) => Math.round((e.y - ENEMY_R) / ART) - camera;
+
+// Coraza de The Void: chispas que giran a su alrededor. Al romperse, parpadea aturdido.
+function drawEnemy(e, camera, time) {
+  const x = enemyX(e), y = enemyY(e, camera);
+  if (!(e.stun > 0) || Math.floor(time * 12) % 2) image(enemySprite(e, time), x, y);
+  if (e.stun > 0) for (const i of [0, 1, 2]) fill(x + 1 + (Math.floor(time * 8) + i * 4) % 11, y - 3, 1, 1, P.yellow);
+  if (!e.armor) return;
+  for (let i = 0; i < 8; i++) {
+    const a = time * 2 + i / 4 * Math.PI;
+    fill(x + 5 + Math.round(Math.cos(a) * 9), y + 5 + Math.round(Math.sin(a) * 9), 2, 2, i % 2 ? P.aura : P.white);
+  }
+}
 
 const againstWall = g => g.x <= HALF_W || g.x >= WIDTH - HALF_W - 0.1;
 const picking = g => g.mining && (!g.vx || againstWall(g)) && !g.jetting; // al cruzar una veta andando, se ve andar
@@ -373,7 +392,8 @@ function drawDarkness(g, camera) {
   const meters = depthAt(g.y);
   const dark = darkness(meters);
   if (!dark) return dark;
-  const color = zoneAt(meters) > 3.5 ? P.hell1 : P.void;
+  const z = zoneAt(meters);
+  const color = z > 5.5 ? P.hole1 : z > 4.5 ? P.cosmos1 : z > 3.5 ? P.hell1 : P.void;
   const radius = Math.round(g.stats.lamp / ART);
   const lampX = offset + g.x / ART, lampY = g.y / ART - camera;
   const farthest = Math.hypot(Math.max(lampX, width - lampX), Math.max(lampY, height - lampY));
@@ -453,7 +473,8 @@ function drawDoorCall(g, time) {
 }
 
 function drawHellfire(g, time) {
-  const heat = (zoneAt(depthAt(g.y)) - 3) * (1 - 0.85 * doorNear(g)); // ante la puerta, el fuego calla
+  const z = zoneAt(depthAt(g.y));
+  const heat = Math.min(z - 3, 5 - z) * (1 - 0.85 * doorNear(g)); // ante la puerta, el fuego calla
   if (heat <= 0) return;
   ctx.globalAlpha = 0.055 * heat;
   for (let i = 1; i <= 6; i++) fill(0, height - i * 12, width, i * 12, P.lava2);
@@ -464,6 +485,173 @@ function drawHellfire(g, time) {
     fill(x, Math.floor(height - rise), 1, i % 3 ? 1 : 2, i % 2 ? P.lava3 : P.lava4);
   }
   ctx.globalAlpha = 1;
+}
+
+// The Void: estrellas lejanas (nunca dentro del haz ni rojas, como los ojos) y los bordes abiertos del pozo.
+function drawCosmos(g, camera, time) {
+  const depth = Math.min(1, zoneAt(depthAt(g.y)) - 4);
+  const beyond = depthAt(g.y) >= HORIZON; // aquí las estrellas ya caen estiradas
+  if (depth > 0) {
+    const layer = Math.round(camera * 0.15);
+    const lampX = offset + g.x / ART, lampY = g.y / ART - camera;
+    ctx.globalAlpha = 0.7 * depth;
+    for (let i = Math.floor(layer / 9); i <= Math.floor((layer + height) / 9); i++) {
+      const x = Math.floor(hash(i, 71) * width), y = i * 9 + Math.floor(hash(71, i) * 9) - layer;
+      if (Math.hypot(x - lampX, y - lampY) < g.stats.lamp / ART || (time * 0.3 + hash(i, 72)) % 1 < 0.15) continue;
+      fill(x, y, 1, beyond ? 3 + i % 5 : i % 7 ? 1 : 2, [beyond ? P.holeRim : P.aura, P.white, P.violet][i % 3]);
+    }
+  }
+  const top = Math.max(0, VOID / 2 * CELL - camera);
+  for (let y = top; y < height; y += 3) {
+    const wave = Math.sin((y + camera) * 0.09 + time * 4);
+    ctx.globalAlpha = 0.55 + 0.4 * wave;
+    const w = wave > 0.3 ? 3 : 2, color = hash(y + camera, Math.floor(time * 6)) < 0.3 ? P.magenta : beyond ? P.holeRim : P.aura;
+    fill(offset, y, w, 3, color);
+    fill(offset + FIELD - w, y, w, 3, color);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Al cruzar de lado, una onda donde se aparece. Al entrar en The Void, el aviso de que se puede.
+const VOID_NOTE = 3;
+const voids = new WeakMap(); // por partida: cuándo se entró y se cruzó por última vez
+function voidTimes(g, time) {
+  let v = voids.get(g);
+  if (!v) voids.set(g, v = { entered: null, warps: 0, at: -Infinity });
+  if (v.entered === null && inVoid(depthAt(g.y))) v.entered = time;
+  if (g.warps > v.warps) Object.assign(v, { warps: g.warps, at: time });
+  return v;
+}
+
+function drawWarp(g, camera, time) {
+  const step = Math.floor((time - voidTimes(g, time).at) * 14);
+  if (step < 5) ring(ctx, offset + Math.round(g.x / ART), Math.round(g.y / ART) - camera, 6 + step * 4, step % 2 ? P.magenta : P.aura);
+}
+
+// --- Agujeros negros y el Devorador: con luz propia, se ven también fuera del haz ---
+// Disco de materia que gira; `front` es la mitad que pasa por delante.
+function accretion(x, y, r, time, front, colors) {
+  const n = r * 9;
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2 + time * (1.5 + hash(i, 91));
+    if (Math.sin(a) > 0 !== front) continue;
+    const reach = r * (1.25 + hash(91, i) * 0.65);
+    fill(x + Math.round(Math.cos(a) * reach), y + Math.round(Math.sin(a) * reach * 0.28), 2, 1, colors[i % colors.length]);
+  }
+}
+
+function solid(x, y, r, color) {
+  for (let dy = -r; dy <= r; dy++) {
+    const half = Math.floor(Math.sqrt(r * r + r - dy * dy));
+    fill(x - half, y + dy, half * 2 + 1, 1, color);
+  }
+}
+
+// Motas que caen hacia el centro: enseñan hasta dónde tira.
+function inflow(x, y, reach, time, n) {
+  for (let i = 0; i < n; i++) {
+    const left = 1 - (time * 0.7 + hash(i, 93)) % 1;
+    const a = hash(93, i) * Math.PI * 2 + (1 - left) * 2;
+    fill(x + Math.round(Math.cos(a) * reach * left), y + Math.round(Math.sin(a) * reach * left), 1, 1, i % 2 ? P.magenta : P.holeRim);
+  }
+}
+
+const EMBER = [P.lava3, P.lava4, P.magenta, P.white];
+
+function drawHoles(g, camera, time) {
+  for (const hole of g.holes) {
+    const x = offset + Math.round(hole.x / ART), y = Math.round(hole.y / ART) - camera;
+    if (y < -60 || y > height + 60) continue;
+    inflow(x, y, HOLE_REACH / ART, time, 26);
+    accretion(x, y, 9, time, false, EMBER);
+    solid(x, y, 9, P.holeRim);
+    solid(x, y, 8, P.void);
+    accretion(x, y, 9, time, true, EMBER);
+  }
+}
+
+function drawBoss(g, camera, time) {
+  const b = g.boss;
+  if (!b) return;
+  const r = BOSS_R / ART;
+  const shake = b.state === 'aim' || b.state === 'hurt' ? Math.floor(time * 24) % 2 * 2 - 1 : 0;
+  const x = offset + Math.round(b.x / ART) + shake, y = Math.round(b.y / ART) - camera;
+  if (y < -80 || y > height + 80) return;
+  const asleep = b.state === 'sleep', hurt = b.state === 'hurt', resting = b.state === 'rest';
+  if (b.state === 'pull') inflow(x, y, 110, time * 1.6, 90);
+  if (b.state === 'aim') for (let dy = r + 4; y + dy < BOSS_FLOOR - camera; dy += 6) fill(x, y + dy, 1, 3, P.red);
+  const colors = hurt ? [P.white, P.red] : asleep ? [P.hole3, P.holeLip] : EMBER;
+  const spin = time * (asleep ? 0.3 : resting ? 0.6 : 1 + (BOSS_HITS - b.hits) * 0.25);
+  accretion(x, y, r, spin, false, colors);
+  solid(x, y, r, hurt ? P.white : asleep ? P.holeLip : P.holeRim);
+  solid(x, y, r - 2, P.void);
+  // El ojo sigue al minero; dormido o herido se cierra, y a medias mientras descansa.
+  const open = asleep || hurt ? 0 : b.state === 'wake' ? Math.min(7, Math.floor(b.t * 7)) : resting ? 3 : 7;
+  if (!open) fill(x - 9, y - 1, 19, 1, hurt ? P.white : P.holeLip);
+  for (let dy = -open; dy <= open; dy++) {
+    const half = Math.round(11 * Math.sqrt(1 - (dy / (open + 1)) ** 2));
+    fill(x - half, y - 1 + dy, half * 2 + 1, 1, P.lava4);
+  }
+  if (open) {
+    const a = Math.atan2(g.y - b.y, g.x - b.x);
+    const px = x + Math.round(Math.cos(a) * 5), py = y - 1 + Math.round(Math.sin(a) * Math.max(0, open - 4));
+    const tall = Math.min(open, 4);
+    fill(px - 2, py - tall, 5, tall * 2 + 1, P.red);
+    fill(px, py - tall, 1, tall * 2 + 1, P.void);
+  }
+  accretion(x, y, r, spin, true, colors);
+}
+const BOSS_FLOOR = HORIZON / 2 * CELL;
+
+// En su sala la cámara baja al minero, para verlo flotar encima; de 0 a 1, poco a poco.
+const views = new WeakMap();
+function bossView(g, time) {
+  const v = views.get(g) ?? { at: time, level: 0 };
+  const most = Math.max(0, Math.min(0.1, time - v.at)) * 1.2;
+  v.level += Math.max(-most, Math.min(most, (bossAwake(g) ? 1 : 0) - v.level));
+  v.at = Math.max(v.at, time);
+  views.set(g, v);
+  return v.level;
+}
+
+// Al vencerlo se deshace en ondas; al salir de un agujero negro, una sola.
+const OPEN_NOTE = 4;
+const falls = new WeakMap(); // por partida: cuándo cayó el Devorador y cuándo fue el último salto
+function fallTimes(g, time) {
+  let f = falls.get(g);
+  if (!f) falls.set(g, f = { down: -Infinity, jumps: 0, at: -Infinity });
+  if (g.bossDown && f.down === -Infinity) f.down = time;
+  if (g.jumps > f.jumps) Object.assign(f, { jumps: g.jumps, at: time });
+  return f;
+}
+
+function drawFalls(g, camera, time) {
+  const { down, at } = fallTimes(g, time);
+  const wave = (from, x, y, reach, color) => {
+    const step = Math.floor((time - from) * 14);
+    if (step < reach) for (const r of [step * 6 + 4, step * 9 + 4]) ring(ctx, offset + Math.round(x / ART), Math.round(y / ART) - camera, r, step % 2 ? color : P.white);
+  };
+  if (g.bossDown) wave(down, g.bossDown.x, g.bossDown.y, 18, P.lava3);
+  wave(at, g.x, g.y, 7, P.magenta);
+}
+
+function drawBossHud(g, time) {
+  const note = (value, color) => {
+    const sprite = textSprite(value, color);
+    const x = offset + Math.round((FIELD - sprite.width) / 2);
+    panel(x - 5, 115, sprite.width + 10, 15, P.night, color);
+    image(sprite, x, 117);
+  };
+  if (time - fallTimes(g, time).down < OPEN_NOTE) note('El Horizonte se abre', P.lava4);
+  if (!bossAwake(g)) return;
+  if (g.boss.hits === BOSS_HITS && g.boss.state !== 'hurt') note('Cáele encima cuando pare', P.lava4);
+  const x = offset + FIELD / 2 - 62, y = height - 50;
+  panel(x, y, 124, 15, P.night, P.red);
+  text('El Devorador', x + 6, y + 2);
+  for (let i = 0; i < BOSS_HITS; i++) {
+    fill(x + 66 + i * 11, y + 4, 9, 7, P.void);
+    fill(x + 67 + i * 11, y + 5, 7, 5, i < g.boss.hits ? P.red : P.panel);
+  }
 }
 
 // --- Marcadores ---
@@ -578,6 +766,16 @@ function drawHud(g, pressed, time, dead) {
     image(note, x, 98);
   }
 
+  const { entered } = voidTimes(g, time);
+  if (entered !== null && time - entered < VOID_NOTE) {
+    const note = textSprite('Cruza de pared a pared', P.aura);
+    const x = offset + Math.round((FIELD - note.width) / 2);
+    panel(x - 5, 115, note.width + 10, 15, P.night, P.aura);
+    image(note, x, 117);
+  }
+
+  drawBossHud(g, time);
+
   if (meters > g.stats.suit) {
     const color = Math.floor(time * 3) % 2 ? P.red : P.white;
     const warning = textSprite('¡Presión! Gastas más aire', color);
@@ -594,10 +792,46 @@ function drawHud(g, pressed, time, dead) {
   ctx.globalAlpha = 1;
 }
 
-// `death` es { t, calm } desde que se acaba el aire.
-export function render(screen, g, pressed, time, death) {
+// --- La raya de cada descenso ---
+export const MARK_TIME = { full: 1.3, calm: 0.7 };
+export const MARK_CUT = 0.4; // cuándo empieza a rayar
+const MARK_STROKE = 0.25;
+
+let engraved = {}; // el casco antes y después de la raya nueva
+function engrave(marks, slain) {
+  if (engraved.marks !== marks || engraved.slain !== slain) engraved = { marks, slain, before: helmet(marks - 1, slain), after: helmet(marks, slain) };
+  return engraved;
+}
+
+function drawMark({ t, calm, runs, marks, slain }) {
+  ctx.globalAlpha = 0.75;
+  fill(0, 0, width, height, P.void);
+  ctx.globalAlpha = 1;
+  const { before, after } = engrave(marks, slain);
+  const x = offset + FIELD / 2 - 56;
+  const y = Math.round(height * 0.4) - 36 + (calm ? 0 : Math.ceil(Math.max(0, 0.15 - t) / 0.05) * 4); // entra a saltos
+  const stroke = calm ? 1 : Math.max(0, Math.min(1, (t - MARK_CUT) / MARK_STROKE));
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(stroke < 1 ? before : after, x, y, 112, 72);
+  const [x0, y0, x1, y1] = markLine(visibleMarks(marks) - 1);
+  const at = part => [x + 2 * Math.round(x0 + (x1 - x0) * part), y + 2 * Math.round(y0 + (y1 - y0) * part)];
+  if (stroke < 1) {
+    const [tipX, tipY] = at(stroke);
+    for (let part = 0; stroke && part <= stroke; part += 0.1) fill(...at(part), 2, 2, P.earth1);
+    const pick = PICK[-1][0]; // la punta izquierda apoya en el casco
+    ctx.drawImage(pick, tipX, tipY - 6, pick.width * 2, pick.height * 2);
+    if (stroke) for (const i of [0, 1, 2]) fill(tipX - 3 - i * 3, tipY + Math.floor(hash(i, Math.floor(t * 20)) * 10) - 5, 2, 2, i % 2 ? P.white : P.lava4);
+  } else if (!calm && t < MARK_CUT + MARK_STROKE + 0.35) {
+    const [tipX, tipY] = at(0.5);
+    image(TWINKLE[Math.floor(t * 10) % 2], tipX - 2, tipY - 2);
+  }
+  text(`Descenso ${runs}`, offset + FIELD / 2, y + 82, P.yellow, 0.5);
+}
+
+// `death` es { t, calm } desde que se acaba el aire; `mark`, { t, calm, runs, marks, slain } antes de caer.
+export function render(screen, g, pressed, time, death, mark) {
   // Cámara y minero redondean igual; si no, el minero vibra un píxel.
-  const camera = Math.round(g.y / ART) - Math.round(height * 0.35);
+  const camera = Math.round(g.y / ART) - Math.round(height * (0.35 + 0.25 * bossView(g, time)));
   if (death?.calm) time = 0; // nada se mueve
   // La linterna acompaña al cuerpo mientras cae; la cámara no.
   const body = death ? { ...g, y: g.y + fallen(g, death) } : g;
@@ -606,7 +840,7 @@ export function render(screen, g, pressed, time, death) {
   drawSurface(camera);
   drawWalls(camera);
   drawTiles(g, camera, time);
-  for (const e of g.enemies) image(enemySprite(e, time), enemyX(e), enemyY(e, camera));
+  for (const e of g.enemies) drawEnemy(e, camera, time);
   if (death) drawDying(body, camera, death);
   else drawMiner(g, camera, time);
   const dark = drawDarkness(body, camera);
@@ -617,11 +851,20 @@ export function render(screen, g, pressed, time, death) {
   }
   drawWatchers(body, camera, time);
   drawHellfire(g, time);
+  drawCosmos(body, camera, time);
+  if (!death) drawWarp(g, camera, time);
   drawDoorCall(g, time);
+  drawHoles(g, camera, time);
+  drawBoss(g, camera, time);
+  if (!death) {
+    drawFalls(g, camera, time);
+    if (g.boss || g.holes.length) drawMiner(g, camera, time); // por delante de lo que brilla
+  }
   drawEyes(g, camera, time, dark);
   if (death) drawBubbles(body, camera, death);
   drawHud(g, pressed, time, Boolean(death));
   if (death) drawEnd(body, camera, death);
+  if (mark) drawMark(mark);
 
   const out = screen.getContext('2d');
   out.imageSmoothingEnabled = false;
@@ -637,16 +880,14 @@ export function drawSeal(canvas, lit, forged) {
   SEAL_GEMS.forEach(([x, y], i) => c.drawImage((lit[i] ? ORE_ICONS : ORE_SHADOWS)[i], x - 4, y - 4));
 }
 
-export function drawHelmet(canvas, rounds) {
+export function drawHelmet(canvas, marks, slain) {
   const c = canvas.getContext('2d');
   c.clearRect(0, 0, canvas.width, canvas.height);
-  c.drawImage(helmet(rounds), 0, 0);
+  c.drawImage(helmet(marks, slain), 0, 0);
 }
 
 // --- El final (lienzo de 140x120): sellar, los tres golpes y el amanecer ---
-let marked = { rounds: -1 }; // el casco antes y después de la raya nueva
-
-export function drawEnding(canvas, line, t, rounds) {
+export function drawEnding(canvas, line, t, marks, slain) {
   const c = canvas.getContext('2d');
   c.imageSmoothingEnabled = false;
   const rect = (x, y, w, h, color) => { c.fillStyle = color; c.fillRect(x, y, w, h); };
@@ -655,7 +896,7 @@ export function drawEnding(canvas, line, t, rounds) {
     rect(0, y, 140, 120 - y, P.void);
     c.globalAlpha = 1;
   };
-  [sealing, knocking, dawn][line]({ c, rect, dim, t, rounds });
+  [sealing, knocking, dawn][line]({ c, rect, dim, t, marks, slain });
 }
 
 // Encaja el sello; la luz fría se extiende por la puerta, late dos veces y todo se queda quieto.
@@ -700,7 +941,7 @@ function knocking({ c, rect, dim, t }) {
 }
 
 // Arriba amanece: el casco en las manos, con una raya más.
-function dawn({ c, rect, t, rounds }) {
+function dawn({ c, rect, t, marks, slain }) {
   const sky = [[0, P.sky1], [26, P.sky2], [46, P.sky3], [60, P.earth5], [68, P.lava3]];
   for (const [y, color] of sky) rect(0, y, 140, 120 - y, color);
   for (let i = 1; i < sky.length; i++) {
@@ -725,9 +966,9 @@ function dawn({ c, rect, t, rounds }) {
   rect(0, 78, 140, 42, P.leaf1);
   rect(0, 78, 140, 2, P.leaf2);
   for (let i = 0; i < 40; i++) rect(Math.floor(hash(i, 65) * 138), 82 + Math.floor(hash(65, i) * 36), 2, 1, P.leaf2);
-  if (marked.rounds !== rounds) marked = { rounds, before: helmet(rounds - 1), after: helmet(rounds) };
+  const { before, after } = engrave(marks, slain);
   const cut = t >= 1.6;
-  c.drawImage(cut ? marked.after : marked.before, 42, 70);
+  c.drawImage(cut ? after : before, 42, 70);
   for (const [x, side] of [[36, 1], [92, -1]]) { // manos y mangas
     rect(x, 96, 12, 14, P.void);
     rect(x + 1, 97, 10, 12, P.skin);
@@ -735,9 +976,8 @@ function dawn({ c, rect, t, rounds }) {
     rect(x - side * 3, 108, 12, 12, P.void);
     rect(x - side * 3 + 1, 109, 10, 11, P.teal);
   }
-  const count = Math.min(30, rounds) - 1;
-  const x = 42 + 15 + Math.floor(count / 5) % 3 * 11 + Math.min(3, count % 5) * 2, y = 70 + (count < 15 ? 11 : 19);
-  if (cut && t < 3.2) c.drawImage(TWINKLE[Math.floor(t * 6) % 2], x - 1, y - 3);
+  const [x, y] = markLine(visibleMarks(marks) - 1);
+  if (cut && t < 3.2) c.drawImage(TWINKLE[Math.floor(t * 6) % 2], 42 + x - 1, 70 + y - 3);
 }
 
 // Estampa del menú: la boca del pozo y las cinco zonas que hay debajo.

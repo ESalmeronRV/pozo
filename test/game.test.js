@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, step, oxygenDrain, cost, MINERALS, UPGRADES, TILE, WIDTH, HALF_H, ENEMY_R, COLS, ZONES } from '../src/game.js';
+import { createGame, step, oxygenDrain, cost, MINERALS, UPGRADES, TILE, WIDTH, HALF_H, ENEMY_R, COLS, ZONES, VOID } from '../src/game.js';
 import { parseSave, startRun, recordRun, buy, dayKey, nextRunAt, load, update } from '../src/save.js';
 
 const levels = parseSave(null).levels;
@@ -41,7 +41,7 @@ test('caer sobre un enemigo lo vence y rebota', () => {
   for (let i = 0; i < 60 && g.enemies.length; i++) step(g, idle);
   assert.equal(g.enemies.length, 0);
   assert.ok(g.vy < 0);
-  assert.deepEqual(g.minerals, [1, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(g.minerals, [1, 0, 0, 0, 0, 0, 0, 0]);
 });
 
 test('tocar un enemigo de lado quita aire una vez y no lo vence', () => {
@@ -56,7 +56,7 @@ test('tocar un enemigo de lado quita aire una vez y no lo vence', () => {
 test('picar una veta da una unidad de su mineral y abre un hueco', () => {
   const g = onFloor({ ore: true, mineral: 2, hp: 0.1 });
   for (let i = 0; i < 10; i++) step(g, idle);
-  assert.deepEqual(g.minerals, [0, 0, 1, 0, 0, 0, 0]);
+  assert.deepEqual(g.minerals, [0, 0, 1, 0, 0, 0, 0, 0]);
   assert.equal(g.rows.get(5)[Math.floor(g.x / TILE)], null);
 });
 
@@ -127,7 +127,7 @@ test('cada zona esconde su siguiente reliquia, dentro de la zona y siempre en el
     const relics = dig(seed);
     assert.deepEqual(relics.map(r => r.id), [0, 3, 6, 9, 12]);
     relics.forEach(({ depth }, zone) => {
-      assert.ok(depth >= ZONES[zone] && depth < (ZONES[zone + 1] ?? 600), `${seed}: zona ${zone} a ${depth} m`);
+      assert.ok(depth >= ZONES[zone] && depth < Math.min(ZONES[zone + 1], 600), `${seed}: zona ${zone} a ${depth} m`);
     });
     places.add(relics[4].depth);
   }
@@ -226,7 +226,7 @@ test('cada mineral aparece desde su profundidad y los anteriores siguen saliendo
     assert.deepEqual([...found].sort(), [...Array(i + 1).keys()]);
     if (i) assert.ok(ores(from - 2).every(t => t.mineral < i));
   });
-  assert.ok(ores(2000).length > ores(1000).length && ores(1000).length > ores(500).length);
+  assert.ok(ores(2000).length > ores(900).length && ores(900).length > ores(500).length);
   const hp = (depth, mineral) => ores(depth).find(t => t.mineral === mineral).hp;
   assert.ok(hp(500, 1) > hp(500, 0) && hp(600, 0) > hp(500, 0));
 });
@@ -234,7 +234,7 @@ test('cada mineral aparece desde su profundidad y los anteriores siguen saliendo
 test('una partida dañada no rompe el juego', () => {
   for (const raw of ['{', 'null', '[]', '7', '{"minerals":"9999999","levels":{"pick":"x"},"lastDay":9}', '{"minerals":[-5,"3",1.5,null]}', '{"lastDay":["2026-01-01"]}']) {
     const save = parseSave(raw);
-    assert.deepEqual([save.minerals, save.levels.pick, save.lastDay], [[0, 0, 0, 0, 0, 0, 0], 0, '']);
+    assert.deepEqual([save.minerals, save.levels.pick, save.lastDay], [[0, 0, 0, 0, 0, 0, 0, 0], 0, '']);
   }
 });
 
@@ -305,4 +305,45 @@ test('si falla el guardado manda la memoria, hasta que otra pestaña guarda', ()
   stored = '{"minerals":[50]}'; // otra pestaña
   mine();
   assert.equal(load().minerals[0], 51);
+});
+
+function inTheVoid(tile = { ore: false }) {
+  const row = VOID / 2 + 5;
+  const g = createGame(1, levels);
+  g.nextRow = Infinity;
+  g.oxygen = 40;
+  g.stats.suit = 2000;
+  g.rows.set(row, Array.from({ length: COLS }, () => ({ ...tile })));
+  g.y = row * TILE - HALF_H - 0.01;
+  return g;
+}
+
+test('en The Void las vetas dan el doble', () => {
+  const g = inTheVoid({ ore: true, mineral: 6, hp: 0.001 });
+  step(g, idle);
+  assert.equal(g.minerals[6], 2);
+});
+
+test('en The Void hacen falta dos caídas: la primera aturde y no hiere', () => {
+  const g = inTheVoid();
+  g.enemies = [{ flies: true, x: g.x, y: g.y, speed: 0, dir: 1, armor: true }];
+  g.y -= 60;
+  const seen = [];
+  for (let i = 0; i < 120 && g.enemies.length; i++) {
+    step(g, idle);
+    seen.push(g.invulnerable > 0);
+  }
+  assert.deepEqual([g.cracks, g.stomps, g.minerals[6], g.enemies.length], [1, 1, 2, 0]);
+  assert.ok(!seen.includes(true));
+});
+
+test('en The Void se cruza de pared a pared; más arriba, no', () => {
+  const g = inTheVoid();
+  g.x = 11;
+  for (let i = 0; i < 5; i++) step(g, { left: true });
+  assert.ok(g.x > WIDTH / 2 && g.warps === 1);
+  const mine = createGame(1, levels);
+  mine.x = 11;
+  for (let i = 0; i < 5; i++) step(mine, { left: true });
+  assert.ok(mine.x < 20 && !mine.warps);
 });

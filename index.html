@@ -33,11 +33,13 @@
   #title { display: block; box-sizing: content-box; width: 280px; margin: 0 auto 12px; border: 2px solid var(--void); box-shadow: 0 0 0 2px var(--earth4); }
   p { margin: 10px 0; color: var(--muted); }
   #summary { color: var(--white); }
+  #omen { color: var(--lava4); }
   #warning { color: var(--red); background: var(--void); padding: 8px; }
   #warning:empty { display: none; }
   #inventory { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 0; padding: 8px 10px; list-style: none; background: var(--void); text-align: left; }
   #inventory li { display: flex; align-items: center; gap: 6px; }
-  #inventory li:last-child { grid-column: 1 / -1; }
+  #inventory [hidden] { display: none; }
+  #inventory li:has(+ [hidden]) { grid-column: 1 / -1; }
   #inventory b { margin-left: auto; font-weight: 400; color: var(--yellow); }
   #inventory .none { color: var(--dim); }
   #inventory .none b { color: var(--dim); }
@@ -157,6 +159,7 @@
     <h1>POZO</h1>
     <canvas id="title" width="140" height="90" role="img" aria-label="La boca del pozo y las cinco zonas que hay debajo"></canvas>
     <p id="summary"></p>
+    <p id="omen" hidden></p>
     <p id="warning" role="alert"></p>
     <ul id="inventory" aria-label="Minerales"></ul>
     <button id="start"></button>

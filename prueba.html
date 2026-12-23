@@ -11,7 +11,7 @@
     localStorage.setItem('pozo', JSON.stringify({
       relics: RELICS.map((_, i) => i),
       minerals: MINERALS.map(() => 200),
-      levels: Object.fromEntries(Object.keys(UPGRADES).map(id => [id, 14])),
+      levels: Object.fromEntries(Object.keys(UPGRADES).map(id => [id, 20])),
     }));
     location.replace('./');
   }

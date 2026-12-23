@@ -19,7 +19,8 @@ export function createWatcher(found = []) {
   return {
     before(g) {
       prev = {
-        minerals: [...g.minerals], veins: g.veins, doubles: g.doubles, stomps: g.stomps, mining: g.mining, invulnerable: g.invulnerable,
+        boss: g.boss && { ...g.boss }, jumps: g.jumps,
+        minerals: [...g.minerals], veins: g.veins, doubles: g.doubles, stomps: g.stomps, cracks: g.cracks, warps: g.warps, mining: g.mining, invulnerable: g.invulnerable,
         grounded: g.grounded, jetting: g.jetting, vy: g.vy, relics: g.relics.length, shield: g.shield,
       };
     },
@@ -37,13 +38,22 @@ export function createWatcher(found = []) {
       }
 
       if (g.stomps > prev.stomps) add('stomp');
+      if (g.cracks > prev.cracks) add('crack');
+      if (g.warps > prev.warps) add('warp');
+      if (g.jumps > prev.jumps) add('jump');
+      const felled = prev.boss && !g.boss;
+      if (felled) add('bossDown');
+      else if (g.boss && prev.boss) {
+        if (g.boss.hits < prev.boss.hits) add('bossHit', g.boss.hits);
+        else if (g.boss.state !== prev.boss.state && ['wake', 'pull', 'aim', 'rest'].includes(g.boss.state)) add('boss', g.boss.state);
+      }
       const relic = g.relics.length > prev.relics;
       if (g.veins > prev.veins || relic) add('break');
       // Un solo sonido por mineral, también cuando son dos unidades.
       const double = g.doubles > prev.doubles;
       g.minerals.forEach((n, i) => {
         const gained = n - prev.minerals[i];
-        if (gained > 0) add(double && gained > 1 ? 'double' : 'ore', i);
+        if (gained > 0 && !felled) add(double && gained > 1 ? 'double' : 'ore', i);
       });
       if (relic) {
         add('relic');
@@ -148,9 +158,43 @@ export const SCORES = {
       C4 G4 . D#4 G#4 - G4 . | C#4 G#4 . F4 A4 - G#4 . | D#5 - C5 - G#4 - C5 D#5 | D5 - B4 - G4 F4 D#4 D4`),
     bass: 'r r o r r r f r', arp: '0 2 1 2 0 2 1 2', drums: 'k h s k k k s s',
   },
+  void: { // el tema en lidio: suena abierto y sin suelo
+    bpm: 88,
+    echo: true,
+    level: 0.8,
+    chords: 'C D C D G# A# C C Em D Em D G# A# C D',
+    melody: bars(`
+      C5 G5 . E5 F#5 - G5 . | A5 - - F#5 D5 - . . | C5 G5 . E5 B5 - G5 . | A5 - F#5 - E5 - . . |
+      G#4 D#5 . C5 F5 - D#5 . | F5 - - D5 A#4 - . . | E5 - G5 - C6 - - - | B5 - G5 - F#5 - . . |
+      B4 E5 G5 B5 - - F#5 . | A5 - F#5 - D5 - . . | B4 E5 G5 B5 - - D6 . | A5 - F#5 - A5 - . . |
+      C6 - G#5 D#5 G#5 - C6 . | D6 - A#5 F5 A#5 - . . | C6 - - G5 E5 - G5 . | F#5 - - - D5 - . .`),
+    bass: 'r - - - f - - -', arp: '0 2 1 2 0 2 1 2', drums: 'k . . h . . h .',
+  },
+  boss: { // el tema en menor, a la carrera
+    bpm: 176,
+    chords: 'Dm Dm A# A Dm Dm Gm A Gm Gm Dm Dm A# C A A',
+    melody: bars(`
+      D5 A5 . F5 A#5 - A5 . | D5 D5 . D5 F5 - E5 . | D5 A#5 . F5 A#5 - A5 . | C#5 - E5 - A5 - G5 E5 |
+      D5 A5 . F5 A#5 - A5 . | D6 - C6 A5 F5 - A5 . | G5 A#5 . G5 D6 - A#5 . | A5 - C#6 - E6 - . . |
+      D6 - A#5 G5 D6 - A#5 G5 | D6 C6 A#5 A5 G5 - . . | A5 - F5 D5 A5 - F5 D5 | A5 G5 F5 E5 D5 - . . |
+      A#4 D5 F5 A#5 - - F5 . | C5 E5 G5 C6 - - G5 . | A5 . A5 . A5 C#6 E6 . | A5 G5 E5 C#5 A4 - C#5 E5`),
+    bass: 'r r o r r r o f', arp: '0 1 2 0 1 2 0 2', drums: 'k h s k k h s s',
+  },
+  horizon: { // cuesta abajo sin fin: arpegio continuo y melodía larga
+    bpm: 126,
+    echo: true,
+    level: 0.85,
+    chords: 'Am F C G Am F Dm E F G Am C F G A A',
+    melody: bars(`
+      A4 E5 . C5 F5 - E5 . | A5 - - F5 C5 - . . | G5 - E5 C5 G5 - A5 . | B5 - G5 - D5 - . . |
+      A4 E5 . C5 F5 - E5 . | C6 - - A5 F5 - . . | D5 F5 A5 D6 - C6 A5 . | B5 - G#5 - E5 - . . |
+      C6 - A5 - F5 - A5 C6 | D6 - B5 - G5 - B5 D6 | E6 - - C6 A5 - E5 . | G5 - E5 G5 C6 - - . |
+      A5 C6 . A5 F5 - C5 . | B5 D6 . B5 G5 - D5 . | E6 - - - C#6 - A5 . | E5 - A5 - C#6 - - .`),
+    bass: 'r . r o . r f .', arp: '0 1 2 1 0 2 1 2', drums: 'k . h h s . h k',
+  },
 };
 Object.assign(SCORES.dawn, { chords: SCORES.title.chords, melody: SCORES.title.melody });
-export const ZONE_SCENES = ['mine', 'fossil', 'bone', 'abyss', 'hell'];
+export const ZONE_SCENES = ['mine', 'fossil', 'bone', 'abyss', 'hell', 'void', 'horizon'];
 
 const SEMITONES = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 export function midi(note) {
@@ -324,8 +368,8 @@ function duck(seconds) {
 }
 
 // Cada mineral tiene su nota (do mayor pentatónico y hacia arriba); los raros añaden más.
-const ORE_NOTES = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'E6'];
-const ORE_CHIMES = [[0], [0], [0, 7], [0, 7], [0, 4, 12], [0, 7, 12], [0, 4, 7, 12, 16]];
+const ORE_NOTES = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'E6', 'G6'];
+const ORE_CHIMES = [[0], [0], [0, 7], [0, 7], [0, 4, 12], [0, 7, 12], [0, 4, 7, 12, 16], [0, -5, -12, 0, 7]];
 
 function oreChime(out, at, tier) {
   const root = midi(ORE_NOTES[tier]);
@@ -371,6 +415,54 @@ const EFFECTS = {
     tone(out, at, { from: around(520), to: 90, dur: 0.13, vol: 0.2 });
     tone(out, at + 0.07, { from: around(300), to: 700, dur: 0.09, vol: 0.12, type: 'pulse25' });
     noise(out, at, { dur: 0.08, vol: 0.2, from: 1200 });
+  },
+  // Coraza rota: cristal, más agudo que vencerlo, para saber que aún queda.
+  crack(out, at) {
+    noise(out, at, { dur: 0.12, vol: 0.22, type: 'highpass', from: 5000 });
+    [1760, 1318, 1975].forEach((from, i) => tone(out, at + i * 0.04, { from: around(from, 0.03), dur: 0.12, vol: 0.11, type: 'triangle' }));
+    tone(out, at, { from: 260, to: 90, dur: 0.12, vol: 0.2, type: 'triangle' });
+  },
+  warp(out, at) {
+    tone(out, at, { from: 300, to: 1200, dur: 0.12, vol: 0.12, type: 'sine' });
+    tone(out, at + 0.08, { from: 1200, to: 420, dur: 0.18, vol: 0.09, type: 'triangle' });
+  },
+  // El Devorador avisa: cada estado tiene su sonido, para jugar también de oído.
+  boss(out, at, state) {
+    if (state === 'wake') {
+      tone(out, at, { from: 45, to: 160, dur: 1, vol: 0.4, type: 'sawtooth', attack: 0.5 });
+      noise(out, at, { dur: 1.1, vol: 0.35, from: 200, to: 1800, attack: 0.7 });
+      duck(1.2);
+    } else if (state === 'pull') noise(out, at, { dur: 1.4, vol: 0.22, type: 'bandpass', from: 2400, to: 200, q: 3, attack: 0.3 });
+    else if (state === 'aim') {
+      for (const i of [0, 1, 2]) tone(out, at + i * 0.18, { from: 440 + i * 110, dur: 0.1, vol: 0.16, type: 'pulse25' });
+    } else {
+      tone(out, at, { from: 110, to: 30, dur: 0.4, vol: 0.5, type: 'triangle' });
+      noise(out, at, { dur: 0.35, vol: 0.4, from: 900, to: 80 });
+    }
+  },
+  // Cada anillo roto suena un tono más arriba.
+  bossHit(out, at, left) {
+    const root = midi('D5') + (5 - left) * 2;
+    noise(out, at, { dur: 0.15, vol: 0.3, type: 'highpass', from: 4000 });
+    tone(out, at, { from: 220, to: 45, dur: 0.3, vol: 0.4, type: 'triangle' });
+    [0, 3, 7, 12].forEach((n, i) => tone(out, at + i * 0.05, { from: hz(root + n), dur: 0.14, vol: 0.15, type: 'pulse25' }));
+  },
+  bossDown(out, at) {
+    tone(out, at, { from: 200, to: 25, dur: 1.4, vol: 0.5, type: 'sawtooth' });
+    noise(out, at, { dur: 1.6, vol: 0.45, from: 5000, to: 60 });
+    ['D5', 'F#5', 'A5', 'D6', 'F#6', 'A6'].forEach((note, i) => {
+      tone(out, at + 0.5 + i * 0.1, { from: hz(midi(note)), dur: i === 5 ? 0.9 : 0.16, vol: 0.17, type: 'pulse25' });
+    });
+    duck(2);
+  },
+  jump(out, at) {
+    tone(out, at, { from: 900, to: 60, dur: 0.35, vol: 0.2, type: 'sine' });
+    tone(out, at + 0.3, { from: 120, to: 1400, dur: 0.2, vol: 0.12, type: 'triangle' });
+  },
+  // El pico raya el casco.
+  mark(out, at) {
+    noise(out, at, { dur: 0.25, vol: 0.18, type: 'bandpass', from: 2600, to: 5200, q: 3 });
+    tone(out, at + 0.27, { from: hz(midi('E6')), dur: 0.2, vol: 0.06, type: 'triangle' });
   },
   hurt(out, at) {
     tone(out, at, { from: 330, to: 70, dur: 0.3, vol: 0.25, type: 'sawtooth' });
@@ -553,7 +645,7 @@ function cutJingle() {
 
 // ────────────────────────────── Música y ambiente ──────────────────────────────
 
-// Cambia de escena: 'title', una de ZONE_SCENES o null para el silencio.
+// Cambia de escena: 'title', 'boss', una de ZONE_SCENES o null para el silencio.
 export function setScene(next) {
   if (next === scene) return;
   const previous = scene;
@@ -817,6 +909,23 @@ const AMBIENTS = {
         if (chance(0.5)) noise(out, at + Math.random() * 0.25, { dur: 0.015, vol: 0.09, type: 'highpass', from: around(3500, 0.4) });
       }
       if (chance(3)) tone(out, at, { from: around(80), to: 40, dur: 0.6, vol: 0.14, type: 'triangle', attack: 0.1 });
+    },
+  },
+  horizon: { // un grave que late y cosas que caen muy lejos
+    beds: [{ wave: 'sine', frequency: 41.2, vol: 0.09, sway: 0.5 }, { frequency: 160, vol: 0.14, sway: 0.08 }],
+    events(out, at) {
+      if (chance(4)) tone(out, at, { from: around(1500, 0.4), to: 70, dur: 1.4, vol: 0.03, type: 'sine', attack: 0.1 });
+    },
+  },
+  void: { // zumbido que bate y cantos lejanos, como de ballena
+    beds: [{ wave: 'sine', frequency: 65.4, vol: 0.05, sway: 0.05 }, { wave: 'sine', frequency: 146.8, vol: 0.02, sway: 0.13 }, { wave: 'sine', frequency: 147.9, vol: 0.02, sway: 0.09 }],
+    events(out, at) {
+      if (chance(5)) {
+        const from = around(420, 0.3);
+        tone(out, at, { from, to: from * 1.8, dur: 0.9, vol: 0.035, type: 'sine', attack: 0.3 });
+        tone(out, at + 0.9, { from: from * 1.8, to: from * 1.2, dur: 0.8, vol: 0.03, type: 'sine', attack: 0.1 });
+      }
+      if (chance(3)) tone(out, at, { from: around(2200, 0.3), dur: 0.25, vol: 0.02, type: 'triangle', attack: 0.05 });
     },
   },
 };

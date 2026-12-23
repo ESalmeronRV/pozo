@@ -17,6 +17,8 @@ export const PALETTE = {
   bgFossil: '#1c2940', bgFossilFar: '#2a3b55', bgBone: '#1f1925', bgBoneFar: '#3b3138',
   bgAbyss: '#0d0b18', bgAbyssFar: '#1e1a36', bgHell: '#2a0c10', bgHellFar: '#4d1517',
   ossuary: '#4a3d45',
+  cosmos1: '#060a1a', cosmos2: '#0f2038', cosmos3: '#1d4a63', bgCosmosFar: '#152c50', bgCosmosLit: '#3b3f86', aura: '#7dffe6',
+  hole1: '#06030d', hole2: '#1d1033', hole3: '#4a2570', holeRim: '#ffd0a6', holeLip: '#b0457f', bgHoleFar: '#1c1030', bgHoleLit: '#5a2a5e',
   // Minerales: sombra, cuerpo y, en su caso, luz o borde.
   copper1: '#99401f', copper2: '#e8712f', copper3: '#ffbd85',
   iron1: '#424b66', iron2: '#7f8ba6', iron3: '#c5cede',
@@ -27,11 +29,11 @@ export const PALETTE = {
 };
 const P = PALETTE;
 
-export const ZONE_NAMES = ['Mina', 'Fósiles', 'Osario', 'Abismo', 'Infierno'];
+export const ZONE_NAMES = ['Mina', 'Fósiles', 'Osario', 'Abismo', 'Infierno', 'The Void', 'Horizonte'];
 const LIMITS = ZONES.slice(1);
 const BLEND = 24;
 
-// 0..4; los decimales indican cuánto se ha fundido ya con la zona siguiente.
+// 0..6; los decimales indican cuánto se ha fundido ya con la zona siguiente.
 export const zoneAt = m => LIMITS.reduce((z, limit) => z + Math.max(0, Math.min(1, (m - limit + BLEND) / (2 * BLEND))), 0);
 export const pickZone = (m, chance) => {
   const z = zoneAt(m);
@@ -236,6 +238,32 @@ export const ENEMIES = [
       'OoBkrBkrBoO.', '.OBBBkBBBoOO', '.OOBkBkBOOO.', '..OOOOOOOO..', '....ROOR....', '....R.......',
     ]),
   ],
+  [ // The Void: ídolo de un solo ojo y medusa
+    walker([
+      '.....gg.....', '....kggk....', '...kvvvvk...', '..kvVVVVvk..', '.kvVkkkkVvk.', 'kvVkrrrrkVvk',
+      'kvVkrwwrkVvk', 'kvVVkkkkVVvk', 'kvgVVggVVgvk', '.kvVgVVgVvk.', '..kkkkkkkk..',
+    ]),
+    flyer([
+      '....kkkk....', '..kkppppkk..', '.kpppwwpppk.', 'kppkkppkkppk', 'kpkrrkkrrkpk', 'kppkkppkkppk',
+      'kvppppppppvk', '.kvkvkkvkvk.', '.g.g.gg.g.g.', 'g..g.gg.g..g', 'g.g..gg..g.g', '..g......g..',
+    ], [
+      '....kkkk....', '..kkppppkk..', '.kpppwwpppk.', 'kppkkppkkppk', 'kpkrrkkrrkpk', 'kppkkppkkppk',
+      'kvppppppppvk', '.kvkvkkvkvk.', '.g.g.gg.g.g.', '..gg.gg.gg..', '.g..g..g..g.', '.g..g..g..g.',
+    ]),
+  ],
+  [ // Horizonte: eco de un minero y singularidad errante
+    walker([
+      '....kkkk....', '..kkvvvvkk..', '.kvvllvvvvk.', '.kvvvvvvvVk.', 'kvvvvvvvvVVk', '.kkrrkkrrkk.', '.kkrrkkrrkk.',
+      '.kkkkkkkkkk.', '.kVVVVVVVVk.', 'kVkVVVVVVkVk', '.kkVVVVVVkk.',
+    ]),
+    flyer([
+      '....vvvv....', '..vvkkkkvv..', '.vkkkkkkkkv.', '.vkrrkkrrkv.', 'ovkrrkkrrkvo', 'oollllllllOo', '.OOoolloOOO.',
+      '.vkkkkkkkkv.', '..vvkkkkvv..', '....vvvv....', '...o....o...', '..o......o..',
+    ], [
+      '....vvvv....', '..vvkkkkvv..', '.vkkkkkkkkv.', '.vkrrkkrrkv.', '.vkrrkkrrkv.', 'oolllllllloo', 'OOOoollooOOO',
+      '.vkkkkkkkkv.', '..vvkkkkvv..', '....vvvv....', '..o......o..', '.....oo.....',
+    ]),
+  ],
 ].map(zone => zone.map(facing));
 
 // Ojos: lo único que se ve de un enemigo fuera del haz. Rectángulos [x, y, ancho, alto] mirando a la derecha,
@@ -247,6 +275,8 @@ const EYES = [
   [same([[4, 6, 2, 2], [8, 6, 2, 2]]), same([[4, 4, 2, 2], [7, 4, 2, 2]])],
   [same([[4, 5, 2, 3], [6, 5, 2, 1]]), same([[5, 4, 3, 1], [4, 5, 2, 2], [8, 5, 1, 2], [5, 7, 3, 1]])],
   [same([[3, 5, 2, 2], [7, 5, 2, 2]]), same([[3, 5, 2, 2], [6, 5, 2, 2]])],
+  [same([[4, 5, 4, 2]]), same([[3, 4, 2, 1], [7, 4, 2, 1]])],
+  [same([[3, 5, 2, 2], [7, 5, 2, 2]]), same([[3, 3, 2, 2], [7, 3, 2, 2]])],
 ];
 export const ENEMY_EYES = EYES.map(zone => zone.map(frames => facing(frames.map(eyes => paint(12, 12, ({ rect }) => {
   for (const [x, y, w, h] of eyes) rect(x, y, w, h, P.red);
@@ -286,6 +316,13 @@ const ORE_STYLES = [
   },
 ];
 
+// Materia oscura: un agujero con su anillo. Va aparte: no es uno de los siete del sello.
+const WILD_STYLE = {
+  colors: [P.white, P.lava3, P.void], rim: P.magenta, glint: P.holeRim,
+  mask: ['..oo#..', '.oxxx#.', 'oxxxxx#', 'oxxxxx#', '#xxxxx#', '.#xxx#.', '..###..'],
+};
+const ALL_ORES = [...ORE_STYLES, WILD_STYLE]; // en el orden de STOCK
+
 function outlined({ colors: [light, main, dark], mask, rim = P.void }) {
   const tones = { o: light, '#': main, x: dark };
   return paint(9, 9, ({ dot }) => {
@@ -299,12 +336,12 @@ function outlined({ colors: [light, main, dark], mask, rim = P.void }) {
   });
 }
 
-export const ORE_ICONS = ORE_STYLES.map(outlined);
+export const ORE_ICONS = ALL_ORES.map(outlined);
 export const ORES = ORE_ICONS.map(icon => paint(20, 20, ({ c }) => {
   c.drawImage(icon, 1, 3);
   c.drawImage(icon, 10, 10);
 }));
-export const ORE_GLINTS = ORE_STYLES.map(({ colors, glint = colors[1] }) => glint);
+export const ORE_GLINTS = ALL_ORES.map(({ colors, glint = colors[1] }) => glint);
 
 // --- Reliquias (14x14), en el orden de RELICS (src/lore.js) ---
 export const RELIC_ICONS = [
@@ -388,6 +425,8 @@ const GROUND = [
   { body: P.ossuary, shade: P.bgBone, speck: P.bone1, top: P.bone3, lip: P.bone2 },
   { body: P.abyss2, shade: P.abyss1, speck: P.abyss3, top: P.violet, lip: P.abyss3 },
   { body: P.hell2, shade: P.hell1, speck: P.lava1, top: P.lava3, lip: P.lava2 },
+  { body: P.cosmos2, shade: P.cosmos1, speck: P.cosmos3, top: P.aura, lip: P.rune },
+  { body: P.hole2, shade: P.hole1, speck: P.hole3, top: P.holeRim, lip: P.holeLip },
 ];
 
 function groundTile(zone, variant) {
@@ -430,6 +469,19 @@ function groundTile(zone, variant) {
       line(13 - variant * 3, 11, 13 - variant * 3, 17, shade);
       if (variant) { rect(2 + variant * 2, 13, 3, 1, P.rune); rect(3 + variant * 2, 12, 1, 4, P.rune); }
       if (variant === 2) line(16, 20, 16, 24, P.abyss3);
+    } else if (zone === 5) { // constelación grabada y goteo de luz
+      const stars = [[3, 8 + variant * 2], [8, 14 - variant], [13, 7 + variant], [17, 15 - variant * 2]];
+      stars.slice(1).forEach(([x, y], i) => line(...stars[i], x, y, P.cosmos3));
+      stars.forEach(([x, y], i) => dot(x, y, i === variant ? P.magenta : P.aura));
+      const x = 5 + variant * 5;
+      dot(x, 21, P.rune); dot(x, 23, P.aura);
+    } else if (zone === 6) { // piedra torcida hacia un punto, que se deshace por debajo
+      const cx = 6 + variant * 4;
+      for (const r of [3, 6]) {
+        for (let a = variant; a < variant + 4; a += 0.25) dot(cx + Math.cos(a) * r, 11 + Math.sin(a) * r * 0.7, P.hole3);
+      }
+      rect(cx - 1, 10, 3, 2, P.void);
+      for (let i = 0; i < 5; i++) dot(hash(i, variant, 6) * 19, 20 + hash(variant, i, 6) * 5, i % 2 ? P.holeLip : P.hole3);
     } else {
       let x = 3 + variant * 5;
       for (let y = 4; y < 20; y += 3) {
@@ -604,6 +656,69 @@ const lavafall = shift => paint(12, 80, ({ rect }) => {
   rect(0, 0, 12, 4, P.bgHellFar);
 });
 
+// The Void: planeta con anillo, monolito flotante, espiral y ojo.
+const planet = paint(70, 50, ({ rect, dot, disc }) => {
+  disc(35, 25, 17, P.bgCosmosFar);
+  for (let y = 12; y < 40; y += 6) rect(24 + (y % 4), y, 20, 1, P.bgCosmosLit);
+  for (let a = 0; a < 200; a++) {
+    const t = a / 100 * Math.PI, x = Math.cos(t) * 33, y = Math.sin(t) * 7;
+    if (y < 0 && Math.abs(x) < 17) continue; // por detrás
+    dot(35 + x, 25 + y - x * 0.25, P.bgCosmosLit);
+  }
+});
+const monolith = paint(26, 74, ({ rect, line }) => {
+  rect(4, 4, 18, 58, P.bgCosmosFar);
+  rect(4, 4, 2, 58, P.bgCosmosLit);
+  line(4, 4, 13, 0, P.bgCosmosFar, 2); line(13, 0, 21, 4, P.bgCosmosFar, 2);
+  for (let i = 0; i < 5; i++) {
+    rect(10, 12 + i * 10, 7, 1, P.bgCosmosLit);
+    rect(10 + i % 3 * 3, 10 + i * 10, 1, 5, P.bgCosmosLit);
+  }
+  for (const [x, y] of [[6, 65], [13, 70], [18, 66]]) rect(x, y, 3, 2, P.bgCosmosFar); // se deshace por abajo
+});
+const galaxy = paint(64, 44, ({ dot, disc }) => {
+  for (let i = 0; i < 260; i++) {
+    const r = i / 260 * 30, t = i / 26 + (i % 2) * Math.PI;
+    dot(32 + Math.cos(t) * r, 22 + Math.sin(t) * r * 0.6, i % 5 ? P.bgCosmosFar : P.bgCosmosLit);
+  }
+  disc(32, 22, 3, P.bgCosmosLit);
+});
+const greatEye = paint(66, 36, ({ rect, disc }) => {
+  for (let x = 0; x < 66; x++) {
+    const half = Math.round(16 * Math.sin((x + 0.5) / 66 * Math.PI));
+    rect(x, 18 - half, 1, half * 2, P.bgCosmosFar);
+  }
+  disc(33, 18, 11, P.bgCosmosLit); disc(33, 18, 8, P.cosmos1);
+  rect(32, 8, 3, 20, P.bgCosmosLit);
+});
+
+// Horizonte: agujero negro con su disco, y lo que queda de la mina estirado hacia él.
+const blackHole = paint(84, 60, ({ dot, disc }) => {
+  const orbit = front => {
+    for (let i = 0; i < 700; i++) {
+      const t = i / 350 * Math.PI, r = 24 + hash(i, 81) * 17;
+      if (Math.sin(t) > 0 === front) dot(42 + Math.cos(t) * r, 30 + Math.sin(t) * r * 0.25 - Math.cos(t) * r * 0.2, i % 3 ? P.bgHoleFar : P.bgHoleLit);
+    }
+  };
+  orbit(false);
+  disc(42, 30, 18, P.bgHoleLit); disc(42, 30, 16, P.void);
+  orbit(true);
+});
+const tornBeam = paint(74, 80, ({ c }) => {
+  for (let y = 0; y < 66; y++) {
+    const pull = (y / 66) ** 2;
+    c.drawImage(beam, 0, y, 62, 1, 6 + pull * 26, y * 1.2, 62 * (1 - pull * 0.85), 1);
+  }
+  c.globalCompositeOperation = 'source-atop';
+  c.fillStyle = P.bgHoleLit;
+  c.fillRect(0, 0, 74, 80);
+});
+const lens = paint(60, 60, ({ dot }) => {
+  for (const [r, from] of [[28, 0], [22, 2], [15, 4]]) {
+    for (let a = from; a < from + 3.6; a += 0.03) dot(30 + Math.cos(a) * r, 30 + Math.sin(a) * r, r === 22 ? P.bgHoleLit : P.bgHoleFar);
+  }
+});
+
 // Cada zona: lista de adornos; un adorno puede tener varios fotogramas.
 export const DECOR = [
   [[beam], [roots(1)], [roots(2)], LANTERNS, LANTERNS, [rocks(P.bgMineFar)]],
@@ -611,8 +726,10 @@ export const DECOR = [
   [[ribcage], [ribcage], [skull], [skull], [pile], [pile]],
   [[column], [column], [arch], [arch], [rocks(P.bgAbyssFar)]],
   [[spire], [spire], [lavafall(0), lavafall(3), lavafall(6)], [rocks(P.bgHellFar)]],
+  [[planet], [monolith], [monolith], [galaxy], [greatEye]],
+  [[blackHole], [blackHole], [tornBeam], [lens]],
 ];
-export const BACKGROUNDS = [P.bgMine, P.bgFossil, P.bgBone, P.bgAbyss, P.bgHell];
+export const BACKGROUNDS = [P.bgMine, P.bgFossil, P.bgBone, P.bgAbyss, P.bgHell, P.cosmos1, P.hole1];
 
 // --- Superficie ---
 export const HEADFRAME = paint(70, 46, ({ rect, line, disc }) => {
@@ -673,10 +790,18 @@ export const SEAL = paint(13, 13, ({ disc, dot }) => {
   disc(6, 6, 1, P.lava4);
 });
 
-// --- Casco con una raya por vuelta, en grupos de cinco (56x36) ---
-export const HELMET_MARKS = 30; // las que caben; el número exacto va escrito al lado
+// --- Casco con sus rayas, en grupos de cinco (56x36) ---
+const HELMET_MARKS = 30; // las que caben; el número exacto va escrito al lado
+// Cuando no caben más, se borra el grupo más viejo: la última raya siempre se ve.
+export const visibleMarks = n => (n <= HELMET_MARKS ? n : HELMET_MARKS - 4 + (n - 1) % 5);
+// Extremos de la raya `i`.
+export function markLine(i) {
+  const x = 15 + Math.floor(i / 5) % 3 * 11, y = i < 15 ? 11 : 19;
+  return i % 5 < 4 ? [x + (i % 5) * 2, y, x + (i % 5) * 2, y + 6] : [x - 1, y + 5, x + 7, y + 1];
+}
 
-export const helmet = rounds => paint(56, 36, ({ rect, line }) => {
+// Vencido el Devorador, su ojo ocupa la lámpara.
+export const helmet = (marks, slain) => paint(56, 36, ({ rect, line }) => {
   const half = y => Math.round(25 * Math.sqrt(1 - ((27 - y) / 25) ** 2));
   for (let y = 3; y < 28; y++) rect(27 - half(y), y - 1, half(y) * 2 + 2, 2, P.void); // contorno primero
   for (let y = 3; y < 28; y++) {
@@ -689,15 +814,12 @@ export const helmet = rounds => paint(56, 36, ({ rect, line }) => {
   rect(22, 0, 12, 7, P.void); // lámpara
   rect(23, 1, 10, 5, P.bone1);
   rect(25, 2, 6, 3, P.lava4);
+  if (slain) { rect(23, 1, 10, 5, P.lava3); rect(24, 2, 8, 3, P.void); rect(27, 2, 2, 3, P.red); }
   rect(0, 27, 56, 7, P.void);
   rect(1, 28, 54, 5, P.earth4);
   rect(1, 28, 54, 1, P.lava4);
   rect(1, 32, 54, 1, P.earth2);
-  for (let i = 0; i < Math.min(HELMET_MARKS, rounds); i++) {
-    const x = 15 + Math.floor(i / 5) % 3 * 11, y = i < 15 ? 11 : 19;
-    if (i % 5 < 4) line(x + (i % 5) * 2, y, x + (i % 5) * 2, y + 6, P.earth1);
-    else line(x - 1, y + 5, x + 7, y + 1, P.earth1);
-  }
+  for (let i = 0; i < visibleMarks(marks); i++) line(...markLine(i), P.earth1);
 });
 
 // --- La puerta de los Hondos (180x240): piedra labrada y luz fría, nada del rojo del Infierno ---

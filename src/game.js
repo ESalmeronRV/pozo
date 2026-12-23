@@ -18,8 +18,35 @@ const INVULNERABLE = 1.2;
 const METERS_PER_TILE = 2;
 
 // Dónde empieza cada zona, en metros. El dibujo (src/art.js) usa estos mismos límites.
-export const ZONES = [0, 80, 200, 350, 500];
-const HELL_SPAN = 100; // tramo del Infierno donde puede estar su reliquia
+export const ZONES = [0, 80, 200, 350, 500, 700, 1000];
+export const RELICS_END = 600; // la del Infierno está antes; en The Void no hay
+
+// The Void: vetas dobles, enemigos con coraza y un pozo sin paredes.
+export const VOID = ZONES[5];
+export const inVoid = depth => depth >= VOID;
+const VOID_ORE = 0.2; // probabilidad de veta que se suma
+const STUN = 1; // segundos sin moverse ni herir tras perder la coraza: da para rebotar y volver a caerle encima
+
+// El Horizonte: detrás del Devorador, sin fondo. Cada vez más de todo, comodines y agujeros negros.
+export const HORIZON = ZONES[6];
+const BOSS_ROW = HORIZON / METERS_PER_TILE; // el piso que guarda
+const RICHER_EVERY = 250; // metros por cada unidad más en cada veta
+const WILD_CHANCE = 0.15; // vetas que son de materia oscura
+const HOLE_CHANCE = 0.35; // por piso
+export const HOLE_REACH = 100;
+const HOLE_CORE = 18;
+const HOLE_PULL = 130;
+const HOLE_JUMP = 15; // casillas que se bajan de golpe
+
+// El Devorador: se le vence cayendo encima, una vez por anillo.
+export const BOSS_R = 36;
+export const BOSS_HITS = 5;
+const HOVER = 170; // a qué altura flota
+const BOUNTY = 10; // de cada mineral, al vencerlo
+// Cuánto dura cada estado y cuál le sigue. Lanzarse y subir acaban al llegar.
+const BOSS_TURNS = {
+  wake: [1.2, 'drift'], drift: [2.6, 'pull'], pull: [1.7, 'aim'], aim: [0.8, 'slam'], rest: [1.6, 'rise'], hurt: [1.1, 'rise'],
+};
 
 export const DOOR = 700; // metros; la puerta solo existe si se lleva el sello
 const DOOR_ROW = DOOR / METERS_PER_TILE;
@@ -33,7 +60,7 @@ export const PERKS = [
   'Las vetas brillan un poco fuera del haz',
   'El traje aguanta 60 m más',
 ];
-export const activePerks = found => ZONES.map((_, zone) => RELICS.every((r, i) => r.zone !== zone || found.includes(i)));
+export const activePerks = found => PERKS.map((_, zone) => RELICS.every((r, i) => r.zone !== zone || found.includes(i)));
 export const statBonus = found => {
   const perks = activePerks(found);
   return { tank: perks[0] ? 5 : 0, suit: perks[4] ? 60 : 0 };
@@ -61,6 +88,10 @@ export const MINERALS = [
   { name: 'Rubí infernal', from: 500 },
 ];
 
+// La materia oscura no tiene tier: suple a cualquier mineral que falte. Va la última en todas las cuentas.
+export const WILD = MINERALS.length;
+export const STOCK = [...MINERALS, { name: 'Materia oscura' }];
+
 const LEVELS_PER_TIER = 2;
 const RARITY = 1.6; // cuánto más sale cada mineral que el anterior, donde ya aparecen ambos
 
@@ -81,10 +112,10 @@ function pickMineral(depth, chance) {
   return i;
 }
 
-// Por debajo del infierno hay cada vez más vetas, sin llegar nunca al 50 %.
+// Desde el Infierno hay cada vez más vetas, sin llegar nunca al 50 % (70 % en The Void).
 const oreChance = depth => {
   const below = Math.max(0, depth - MINERALS.at(-1).from);
-  return 0.2 + 0.3 * below / (below + 500);
+  return 0.2 + 0.3 * below / (below + 500) + (inVoid(depth) ? VOID_ORE : 0);
 };
 
 function mulberry32(seed) {
@@ -99,9 +130,10 @@ function mulberry32(seed) {
 // En cada zona, la siguiente reliquia sin encontrar: a qué profundidad y en qué hueco del suelo.
 function hideRelics(seed, found) {
   const rng = mulberry32(seed ^ 0x5eed);
-  return ZONES.flatMap((from, zone) => {
+  return PERKS.flatMap((_, zone) => {
+    const from = ZONES[zone];
     // Se sortea siempre, para que lo encontrado en una zona no mueva las demás.
-    const to = ZONES[zone + 1] ?? from + HELL_SPAN;
+    const to = Math.min(ZONES[zone + 1], RELICS_END);
     const depth = Math.max(from, 10) + rng() * (to - 10 - Math.max(from, 10)); // margen: hay un piso cada 10 m o menos
     const spot = rng();
     const id = RELICS.findIndex((r, i) => r.zone === zone && !found.includes(i));
@@ -110,25 +142,27 @@ function hideRelics(seed, found) {
 }
 
 // `relics` son las reliquias (índices de RELICS) que ya se habían encontrado.
-// `round` es la vuelta (0 la primera) y `seal`, si se lleva el sello.
-export function createGame(seed, levels, relics = [], { round = 0, seal = false } = {}) {
+// `round` es la vuelta (0 la primera); `seal`, si se lleva el sello; `open`, si el Devorador ya cayó en esta vuelta.
+export function createGame(seed, levels, relics = [], { round = 0, seal = false, open = false } = {}) {
   const bonus = statBonus(relics);
   const stats = Object.fromEntries(Object.keys(UPGRADES).map(id => [id, UPGRADES[id].value(levels[id]) + (bonus[id] ?? 0)]));
   const perks = activePerks(relics);
   return {
     stats,
-    round, seal, won: false,
+    round, seal, open, won: false,
+    boss: null, bossDown: null, // el Devorador, y dónde cayó si ha sido en este descenso
+    holes: [], jumps: 0, drag: 0, // agujeros negros, saltos dados y cuánto arrastran de lado
     // Multiplicadores de la vuelta. La dureza sube cada vez menos (nunca llega al doble) y el mineral no frena:
     // así las vueltas altas no se alargan.
     hard: 1 + round / (round + 3), yield: 1 + RICHES * round, carry: 0,
-    veins: 0, doubles: 0, stomps: 0, // cuentas del descenso, para el sonido
+    veins: 0, doubles: 0, stomps: 0, cracks: 0, warps: 0, // cuentas del descenso, para el sonido y el dibujo
     shield: perks[1], stompAir: perks[2] ? 4 : 2, glint: perks[3], // `glint` solo lo usa el dibujo
     rng: mulberry32(seed),
     luck: mulberry32(seed ^ 0xca57a), // aparte: la cesta no cambia cómo es el pozo
     x: WIDTH / 2, y: 0, vx: 0, vy: 0,
     grounded: false, jetting: false, mining: null, invulnerable: 0,
     oxygen: stats.tank,
-    minerals: MINERALS.map(() => 0), depth: 0, over: false,
+    minerals: STOCK.map(() => 0), depth: 0, over: false,
     hidden: hideRelics(seed, relics), relics: [], // por colocar y recogidas en este descenso
     rows: new Map(), enemies: [], nextRow: 5,
   };
@@ -152,12 +186,19 @@ function generateFloor(g) {
     g.nextRow = Infinity;
     return;
   }
+  if (!g.open && row === BOSS_ROW) {
+    g.rows.set(row, Array.from({ length: COLS }, () => ({ ore: false, gate: true })));
+    g.boss = { x: WIDTH / 2, y: row * TILE - HOVER, hits: BOSS_HITS, state: 'sleep', t: 0, dir: 1 };
+    g.nextRow += 5;
+    return;
+  }
+  const beyond = depth - HORIZON;
   const gapSize = rng() < 0.5 ? 1 : 2;
   const gap = Math.floor(rng() * (COLS - gapSize + 1));
   const tiles = Array.from({ length: COLS }, (_, col) => {
     if (col >= gap && col < gap + gapSize) return null;
     if (rng() >= oreChance(depth)) return { ore: false };
-    const mineral = pickMineral(depth, rng());
+    const mineral = beyond >= 0 && rng() < WILD_CHANCE ? WILD : pickMineral(depth, rng());
     return { ore: true, mineral, hp: 0.7 * 1.2 ** mineral * 1.005 ** depth * g.hard };
   });
   if (g.hidden.length && depth >= g.hidden[0].depth) {
@@ -167,19 +208,25 @@ function generateFloor(g) {
   }
   g.rows.set(row, tiles);
 
-  const speed = Math.min(110, 30 + depth * 0.15);
+  const armor = inVoid(depth);
+  const speed = armor ? 150 + 80 * Math.max(0, beyond) / (Math.max(0, beyond) + 500) : Math.min(110, 30 + depth * 0.15);
   const dir = () => (rng() < 0.5 ? -1 : 1);
   if (depth > 10 && rng() < Math.min(0.9, 0.3 + depth / 400)) {
     const solid = tiles.flatMap((t, col) => (t ? [col] : []));
     const col = solid[Math.floor(rng() * solid.length)];
-    g.enemies.push({ flies: false, x: (col + 0.5) * TILE, y: row * TILE - ENEMY_R, speed, dir: dir() });
+    g.enemies.push({ flies: false, x: (col + 0.5) * TILE, y: row * TILE - ENEMY_R, speed, dir: dir(), armor });
   }
-  if (depth > 40 && rng() < Math.min(0.7, depth / 500)) {
-    g.enemies.push({ flies: true, x: TILE + rng() * (WIDTH - 2 * TILE), y: (row - 1.6) * TILE, speed: speed * 1.2, dir: dir() });
+  for (let i = armor ? 2 : 1; i; i--) {
+    if (depth > 40 && rng() < Math.min(0.7, depth / 500)) {
+      g.enemies.push({ flies: true, x: TILE + rng() * (WIDTH - 2 * TILE), y: (row - 0.6 - i) * TILE, speed: speed * 1.2, dir: dir(), armor });
+    }
   }
+  if (beyond > 16 && rng() < HOLE_CHANCE) g.holes.push({ x: TILE + rng() * (WIDTH - 2 * TILE), y: (row - 2) * TILE });
   g.nextRow += 4 + Math.floor(rng() * 2);
   // El último piso antes de la puerta deja sitio para pasar.
   if (g.seal && row < DOOR_ROW && g.nextRow > DOOR_ROW - 3) g.nextRow = DOOR_ROW;
+  // Y el Devorador necesita sitio.
+  if (!g.open && row < BOSS_ROW && g.nextRow > BOSS_ROW - 9) g.nextRow = BOSS_ROW;
 }
 
 const collides = g =>
@@ -187,9 +234,17 @@ const collides = g =>
 
 function movePlayer(g, dt) {
   const gap = 0.01;
-  g.x = Math.min(WIDTH - HALF_W - gap, Math.max(HALF_W, g.x + g.vx * dt));
+  const left = HALF_W, right = WIDTH - HALF_W - gap;
+  const vx = g.vx + g.drag;
+  const from = g.x, to = g.x + vx * dt;
+  g.x = Math.min(right, Math.max(left, to));
+  if (g.x !== to && inVoid(depthAt(g.y))) { // sin paredes: se sale por el otro lado, si cabe
+    g.x = to < left ? right : left;
+    if (collides(g)) g.x = from;
+    else g.warps++;
+  }
   if (collides(g)) {
-    g.x = g.vx > 0
+    g.x = vx > 0
       ? Math.floor((g.x + HALF_W) / TILE) * TILE - HALF_W - gap
       : Math.ceil((g.x - HALF_W) / TILE) * TILE + HALF_W + gap;
   }
@@ -203,6 +258,8 @@ function movePlayer(g, dt) {
     g.vy = 0;
   }
 }
+
+const richness = depth => (depth >= HORIZON ? 3 + Math.floor((depth - HORIZON) / RICHER_EVERY) : inVoid(depth) ? 2 : 1);
 
 // Suma `n` multiplicado por la vuelta; la fracción queda para la siguiente recogida.
 function collect(g, mineral, n) {
@@ -220,7 +277,7 @@ function mine(g, dt) {
   if (tile.hp <= 0) {
     if (tile.ore) {
       const double = g.luck() < g.stats.basket;
-      collect(g, tile.mineral, double ? 2 : 1);
+      collect(g, tile.mineral, (double ? 2 : 1) * richness(below / TILE * METERS_PER_TILE));
       g.veins++;
       if (double) g.doubles++;
     } else g.relics.push(tile.relic);
@@ -230,6 +287,10 @@ function mine(g, dt) {
 }
 
 function moveEnemy(g, e, dt) {
+  if (e.stun > 0) {
+    e.stun -= dt;
+    return;
+  }
   if (!e.flies && !tileAt(g, e.x, e.y + ENEMY_R + 1)) {
     e.y += MAX_FALL * dt;
     const below = e.y + ENEMY_R + 1;
@@ -242,31 +303,132 @@ function moveEnemy(g, e, dt) {
   else e.x += e.dir * e.speed * dt;
 }
 
+// Un golpe recibido a la altura `y`.
+function hurt(g, y) {
+  if (g.invulnerable > 0) return;
+  if (g.shield) g.shield = false;
+  else g.oxygen -= (5 + g.depth / 50) * (inVoid(depthAt(y)) ? 2 : 1) * (1 - g.stats.helmet) * g.hard;
+  g.invulnerable = INVULNERABLE;
+  g.vy = -BOUNCE / 2;
+}
+
+const breathe = (g, air) => { g.oxygen = Math.min(g.stats.tank, g.oxygen + air); };
+
 function touchEnemies(g, feetBefore, falling) {
   g.enemies = g.enemies.filter(e => {
     if (Math.abs(e.x - g.x) > ENEMY_R + HALF_W || Math.abs(e.y - g.y) > ENEMY_R + HALF_H) return true;
     if (falling && feetBefore <= e.y) {
       g.vy = -BOUNCE;
-      collect(g, newestAt(depthAt(e.y)), 1);
+      if (e.armor) {
+        e.armor = false;
+        e.stun = STUN;
+        g.cracks++;
+        return true;
+      }
+      collect(g, newestAt(depthAt(e.y)), richness(depthAt(e.y)));
       g.stomps++;
-      g.oxygen = Math.min(g.stats.tank, g.oxygen + g.stompAir);
+      breathe(g, g.stompAir);
       return false;
     }
-    if (g.invulnerable <= 0) {
-      if (g.shield) g.shield = false;
-      else g.oxygen -= (5 + g.depth / 50) * (1 - g.stats.helmet) * g.hard;
-      g.invulnerable = INVULNERABLE;
-      g.vy = -BOUNCE / 2;
-    }
+    if (!(e.stun > 0)) hurt(g, e.y);
     return true;
   });
+}
+
+// Tira del minero hacia un punto, más cuanto más cerca. Nunca puede con la gravedad.
+function pull(g, { x, y }, reach, force, dt) {
+  const dx = x - g.x, dy = y - g.y, d = Math.max(1, Math.hypot(dx, dy));
+  if (d >= reach) return;
+  const f = force * (1 - d / reach) / d;
+  g.drag += dx * f;
+  g.vy += dy * f * 3 * dt;
+}
+
+const approach = (from, to, most) => from + Math.max(-most, Math.min(most, to - from));
+
+function moveBoss(g, dt) {
+  const b = g.boss;
+  if (!b) return;
+  const floor = BOSS_ROW * TILE, high = floor - HOVER;
+  const pace = 1 + 0.12 * (BOSS_HITS - b.hits); // cada anillo roto lo enfurece
+  const turn = state => { b.state = state; b.t = 0; };
+  b.t += dt * pace;
+  if (b.state === 'sleep') {
+    if (g.y > floor - 8 * TILE) turn('wake');
+  } else if (b.state === 'drift') {
+    b.x += b.dir * 110 * pace * dt;
+    if (b.x < BOSS_R || b.x > WIDTH - BOSS_R) {
+      b.x = Math.max(BOSS_R, Math.min(WIDTH - BOSS_R, b.x));
+      b.dir = -b.dir;
+    }
+    b.y = high + 24 * Math.sin(b.t * 4);
+  } else if (b.state === 'aim') {
+    // Deja de seguir antes de lanzarse: da tiempo a apartarse.
+    if (b.t < 0.5) b.x = approach(b.x, Math.max(BOSS_R, Math.min(WIDTH - BOSS_R, g.x)), 260 * dt);
+    b.y = approach(b.y, high - 20, 80 * dt);
+  } else if (b.state === 'slam') {
+    b.y = approach(b.y, floor - BOSS_R, 560 * dt);
+    if (b.y === floor - BOSS_R) turn('rest');
+  } else if (b.state === 'rise') {
+    b.y = approach(b.y, high, 200 * dt);
+    if (b.y === high) {
+      b.dir = g.x < b.x ? -1 : 1;
+      turn('drift');
+    }
+  }
+  const [time, next] = BOSS_TURNS[b.state] ?? [Infinity];
+  if (b.t >= time) turn(next);
+}
+
+export const bossAwake = g => Boolean(g.boss) && g.boss.state !== 'sleep';
+
+function touchBoss(g, feetBefore, falling) {
+  const b = g.boss;
+  if (!b || ['sleep', 'wake', 'hurt'].includes(b.state)) return;
+  if (Math.abs(b.x - g.x) > BOSS_R + HALF_W - 6 || Math.abs(b.y - g.y) > BOSS_R + HALF_H - 4) return;
+  if (!falling || feetBefore > b.y - BOSS_R / 2) return hurt(g, b.y);
+  g.vy = -BOUNCE * 1.25;
+  b.hits--;
+  if (!b.hits) return defeatBoss(g);
+  breathe(g, g.stats.tank * 0.12); // aguantar el combate depende de acertar, no solo del depósito
+  b.state = 'hurt';
+  b.t = 0;
+  // Dos veces pide ayuda: es peligro, pero también aire.
+  if (b.hits % 2) g.enemies.push({ flies: true, x: (g.x + WIDTH / 2) % WIDTH, y: (BOSS_ROW - 3) * TILE, speed: 130, dir: 1, armor: false });
+}
+
+function defeatBoss(g) {
+  g.bossDown = { x: g.boss.x, y: g.boss.y };
+  g.boss = null;
+  g.rows.set(BOSS_ROW, Array(COLS).fill(null));
+  STOCK.forEach((_, mineral) => collect(g, mineral, BOUNTY));
+  g.oxygen = g.stats.tank;
+}
+
+// Caer en un agujero negro: se sale más abajo, en el primer hueco libre y sin enemigos encima.
+function fallThrough(g, viewHeight) {
+  const hole = g.holes.find(h => Math.hypot(h.x - g.x, h.y - g.y) < HOLE_CORE);
+  if (!hole) return;
+  g.y += HOLE_JUMP * TILE;
+  digAhead(g, viewHeight);
+  while (collides(g)) g.y -= TILE;
+  g.enemies = g.enemies.filter(e => Math.hypot(e.x - g.x, e.y - g.y) > 2 * TILE);
+  g.holes = g.holes.filter(h => h !== hole && Math.hypot(h.x - g.x, h.y - g.y) > HOLE_REACH);
+  g.jumps++;
+}
+
+function digAhead(g, viewHeight) {
+  while (g.nextRow * TILE < g.y + viewHeight + 6 * TILE) generateFloor(g);
 }
 
 export function step(g, input, viewHeight = 800) {
   if (g.over) return;
   const dt = STEP;
-  while (g.nextRow * TILE < g.y + viewHeight + 6 * TILE) generateFloor(g);
+  digAhead(g, viewHeight);
 
+  g.drag = 0;
+  for (const hole of g.holes) pull(g, hole, HOLE_REACH, HOLE_PULL, dt);
+  if (g.boss?.state === 'pull') pull(g, g.boss, 500, 110, dt);
   g.vx = g.stats.boots * ((input.right ? 1 : 0) - (input.left ? 1 : 0));
   g.vy = Math.min(MAX_FALL, g.vy + GRAVITY * dt);
   g.jetting = Boolean(input.jet);
@@ -280,6 +442,9 @@ export function step(g, input, viewHeight = 800) {
   for (const e of g.enemies) moveEnemy(g, e, dt);
   g.invulnerable -= dt;
   touchEnemies(g, feetBefore, falling);
+  moveBoss(g, dt);
+  touchBoss(g, feetBefore, falling);
+  fallThrough(g, viewHeight);
 
   g.depth = Math.max(g.depth, depthAt(g.y));
   // Antes que el aire: en el mismo paso, llegar a la puerta gana a quedarse sin él.
@@ -297,5 +462,6 @@ export function step(g, input, viewHeight = 800) {
 
   const top = g.y - viewHeight;
   g.enemies = g.enemies.filter(e => e.y > top);
+  g.holes = g.holes.filter(h => h.y > top);
   for (const row of g.rows.keys()) if (row * TILE < top) g.rows.delete(row);
 }

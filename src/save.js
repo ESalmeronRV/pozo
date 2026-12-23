@@ -1,9 +1,9 @@
-import { UPGRADES, MINERALS, cost } from './game.js';
+import { UPGRADES, STOCK, WILD, cost } from './game.js';
 import { RELICS } from './lore.js';
 
 const KEY = 'pozo';
 const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
-const stock = list => MINERALS.map((_, i) => count(list?.[i]));
+const stock = list => STOCK.map((_, i) => count(list?.[i]));
 // Índices de RELICS, sin repetidos ni basura.
 const relicList = list => RELICS.flatMap((_, i) => (Array.isArray(list) && list.includes(i) ? [i] : []));
 
@@ -17,10 +17,13 @@ export function parseSave(raw) {
   return {
     minerals: stock(data.minerals),
     best: count(data.best),
+    runs: count(data.runs), // descensos empezados
     relics,
     round: count(data.round), // vuelta en curso, 0 la primera
     seal: complete && !sealed && data.seal === true, // forjado y sin usar
     sealed, // puerta cerrada en esta vuelta
+    open: data.open === true, // el Devorador ya cayó en esta vuelta
+    slain: count(data.slain), // cuántas veces, contando todas las vueltas
     lastDay: typeof data.lastDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.lastDay) ? data.lastDay : '',
     last: { depth: count(data.last?.depth), minerals: stock(data.last?.minerals), relics: relicList(data.last?.relics) },
     levels: Object.fromEntries(Object.keys(UPGRADES).map(id => [id, count(data.levels?.[id])])),
@@ -44,18 +47,23 @@ export function nextRunAt(save) {
 export function startRun(save, day, limited = true) {
   if (limited && !canPlay(save, day)) return false;
   save.lastDay = day;
+  save.runs++;
   save.last = { depth: 0, minerals: stock(), relics: [] };
   return true;
 }
 
 // `round` es la vuelta en la que empezó el descenso: si ya se ha reiniciado, sus minerales no entran.
 // Devuelve si esta victoria ha sellado la puerta.
-export function recordRun(save, gained, collected, depth, relics = [], { round = save.round, won = false } = {}) {
+export function recordRun(save, gained, collected, depth, relics = [], { round = save.round, won = false, slain = false } = {}) {
   save.relics = relicList([...save.relics, ...relics]);
   save.best = Math.max(save.best, depth);
   if (round !== save.round) return false;
   gained.forEach((n, i) => { save.minerals[i] += n; });
   save.last = { depth, minerals: [...collected], relics: relicList(relics) };
+  if (slain && !save.open) {
+    save.open = true;
+    save.slain++;
+  }
   if (!won || !save.seal) return false;
   save.seal = false;
   save.sealed = true;
@@ -63,9 +71,26 @@ export function recordRun(save, gained, collected, depth, relics = [], { round =
 }
 
 export const completedRounds = save => save.round + (save.sealed ? 1 : 0);
+// Rayas del casco: una por descenso y otra al sellar la puerta.
+export const helmetMarks = save => save.runs + completedRounds(save);
 
-const affordable = (save, price) => price.every(([mineral, amount]) => save.minerals[mineral] >= amount);
-const pay = (save, price) => { for (const [mineral, amount] of price) save.minerals[mineral] -= amount; };
+// Lo que falte de cualquier mineral lo pone la materia oscura.
+export function priceParts(save, price) {
+  let left = save.minerals[WILD];
+  return price.map(([mineral, amount]) => {
+    const short = Math.max(0, amount - save.minerals[mineral]);
+    const wild = Math.min(short, left);
+    left -= wild;
+    return { mineral, amount, wild, missing: short - wild };
+  });
+}
+export const affordable = (save, price) => priceParts(save, price).every(part => !part.missing);
+function pay(save, price) {
+  for (const { mineral, amount, wild } of priceParts(save, price)) {
+    save.minerals[mineral] -= amount - wild;
+    save.minerals[WILD] -= wild;
+  }
+}
 
 export const SEAL_PRICE = [100, 80, 70, 60, 50, 40, 30].map((amount, i) => [i, amount]);
 
@@ -80,7 +105,7 @@ export function forgeSeal(save) {
 export function newRound(save, round) {
   if (!save.sealed || save.round !== round) return false;
   save.round++;
-  save.sealed = false;
+  save.sealed = save.open = false;
   save.minerals = stock();
   save.levels = parseSave(null).levels;
   return true;

@@ -25,8 +25,13 @@ Incremental de navegador: un minero cae por un pozo, una vez al día. Textos del
 - Reliquias (`src/lore.js`, tres por zona y en orden): cada descenso esconde como mucho una por zona, la siguiente sin encontrar. No dan mineral y se guardan al momento. No se cambian sus textos ni su orden, porque la partida guarda sus índices.
 - Ventajas (`PERKS` en `src/game.js`): las tres reliquias de una zona dan una permanente, desde el siguiente descenso. `glint` (Abismo) solo lo usa el dibujo.
 - Sello: con las 15 reliquias se forja pagando los siete minerales (`SEAL_PRICE` en `src/save.js`), una vez por vuelta, y no se pierde al morir. Antes de las 15 no se revela nada.
-- Puerta: solo con el sello, piso entero a `DOOR` m. Tocarla es victoria, no muerte, y gana a quedarse sin aire. Se guarda en ese instante y una sola vez. Sin sello, el pozo no tiene fondo.
+- Puerta: solo con el sello, piso entero a `DOOR` m. Tocarla es victoria, no muerte, y gana a quedarse sin aire. Se guarda en ese instante y una sola vez. Sin sello, el pozo sigue.
 - Vuelta nueva: opcional y con confirmación. Reinicia niveles y minerales; conserva récord, reliquias, ventajas y límite diario. Cada vuelta da más mineral y es más dura (sin llegar al doble). Un descenso de una vuelta anterior no guarda minerales ni victoria.
+- The Void (`VOID` en `src/game.js`, 700 m; el nombre no se traduce): sin reliquias ni ventaja. Más vetas y dobles; enemigos más rápidos, que pegan el doble y llevan coraza (dos caídas: la primera los aturde). Sin paredes: se sale por el otro lado. Con el sello no se llega, porque la puerta está encima.
+- El Devorador: jefe en su sala, encima de un piso entero a `HORIZON` m (1000). Solo le daña caerle encima, `BOSS_HITS` veces. Hay que vencerlo una vez por vuelta (`open` en la partida) para pasar; se guarda al momento. `slain` cuenta las victorias de siempre y pone su ojo en el casco. Antes de The Void no se menciona.
+- El Horizonte (desde `HORIZON`): sin fondo. Vetas x3 y una más cada 250 m; agujeros negros que atraen y, si caes dentro, te sueltan 30 m más abajo. Conserva las reglas de The Void.
+- Materia oscura (`WILD`, la última de `STOCK`): solo sale en el Horizonte y al vencer al jefe. Suple cualquier mineral que falte, también en el sello; se gasta primero el mineral propio. No está en `MINERALS`, que siguen siendo siete.
+- Rayas del casco (`helmetMarks` en `src/save.js`): una por descenso, grabada antes de caer, y otra al sellar la puerta. La animación se puede saltar.
 - Las zonas empiezan donde dice `ZONES` en `src/game.js`; el dibujo usa esa misma lista.
 - Se juega entero con táctil y con teclado, en vertical desde 320 px de ancho.
 
