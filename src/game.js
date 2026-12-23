@@ -48,9 +48,16 @@ const BOSS_TURNS = {
   wake: [1.2, 'drift'], drift: [2.6, 'pull'], pull: [1.7, 'aim'], aim: [0.8, 'slam'], rest: [1.6, 'rise'], hurt: [1.1, 'rise'],
 };
 
-export const DOOR = 700; // metros; la puerta solo existe si se lleva el sello
-const DOOR_ROW = DOOR / METERS_PER_TILE;
+// La puerta está en la sala del Devorador y solo existe si se lleva el sello.
+export const DOOR = HORIZON;
+// Quieto este tiempo encima: quien cae en ella o la cruza andando no entra sin querer.
+export const DOOR_HOLD = 1;
 const RICHES = 0.25; // por vuelta: más mineral
+export const roundYield = round => 1 + RICHES * round;
+
+// Con el sello y sin jefe, el piso de su sala: abierto por el lado de `x` y con la puerta en el otro.
+const lairFloor = x => Array.from({ length: COLS }, (_, col) =>
+  ((x < WIDTH / 2 ? col <= COLS >> 1 : col >= COLS >> 1) ? null : { ore: false, door: true }));
 
 // Ventaja de cada zona al completar sus tres reliquias, en el orden de ZONES.
 export const PERKS = [
@@ -154,7 +161,8 @@ export function createGame(seed, levels, relics = [], { round = 0, seal = false,
     holes: [], jumps: 0, drag: 0, // agujeros negros, saltos dados y cuánto arrastran de lado
     // Multiplicadores de la vuelta. La dureza sube cada vez menos (nunca llega al doble) y el mineral no frena:
     // así las vueltas altas no se alargan.
-    hard: 1 + round / (round + 3), yield: 1 + RICHES * round, carry: 0,
+    hard: 1 + round / (round + 3), yield: roundYield(round), carry: 0,
+    doorHold: 0, gapX: 0, // cuánto lleva quieto en la puerta y por dónde se pasa el último piso
     veins: 0, doubles: 0, stomps: 0, cracks: 0, warps: 0, // cuentas del descenso, para el sonido y el dibujo
     shield: perks[1], stompAir: perks[2] ? 4 : 2, glint: perks[3], // `glint` solo lo usa el dibujo
     rng: mulberry32(seed),
@@ -168,10 +176,24 @@ export function createGame(seed, levels, relics = [], { round = 0, seal = false,
   };
 }
 
+// Reto diario: mismo equipo para todos, sin nada de la partida del jugador y con el paso de HORIZON abierto.
+export const DAILY_LEVEL = 10;
+// Los enemigos se mueven desde que se genera su piso: en el reto se genera con la misma antelación
+// en todas las pantallas, o cada una tendría un pozo distinto. Cubre pantallas muy altas.
+const DAILY_VIEW = 2000;
+export function createDaily(seed) {
+  const levels = Object.fromEntries(Object.keys(UPGRADES).map(id => [id, DAILY_LEVEL]));
+  const g = createGame(seed, levels, [], { open: true });
+  g.hidden = []; // sin reliquias
+  g.daily = true;
+  return g;
+}
+
 export const depthAt = y => Math.max(0, Math.floor(y / TILE * METERS_PER_TILE));
 
-// Cuánto se nota ya la puerta: de 0 (a 80 m o más, o sin sello) a 1 (al llegar). Lo usan la luz y el sonido.
-export const doorNear = g => (g.seal ? Math.max(0, Math.min(1, (depthAt(g.y) - DOOR + 80) / 80)) : 0);
+// Cuánto se nota la puerta: de 0 (a 80 m o más) a 1 (a su altura). Lo usan la luz y el sonido.
+// Sin sello no hay, y mientras viva el Devorador todavía no ha aparecido.
+export const doorNear = g => (g.seal && (g.open || g.bossDown) ? Math.max(0, 1 - Math.abs(depthAt(g.y) - DOOR) / 80) : 0);
 
 export const oxygenDrain = (depth, suit) => 1 + Math.max(0, depth - suit) / 50;
 
@@ -181,14 +203,12 @@ function generateFloor(g) {
   const { rng } = g;
   const row = g.nextRow;
   const depth = row * METERS_PER_TILE;
-  if (g.seal && row === DOOR_ROW) {
-    g.rows.set(row, Array.from({ length: COLS }, () => ({ ore: false, door: true })));
-    g.nextRow = Infinity;
-    return;
-  }
-  if (!g.open && row === BOSS_ROW) {
-    g.rows.set(row, Array.from({ length: COLS }, () => ({ ore: false, gate: true })));
-    g.boss = { x: WIDTH / 2, y: row * TILE - HOVER, hits: BOSS_HITS, state: 'sleep', t: 0, dir: 1 };
+  if (row === BOSS_ROW && (g.seal || !g.open)) {
+    if (g.open) g.rows.set(row, lairFloor(g.gapX)); // cayendo recto desde el último piso no se toca la puerta
+    else {
+      g.rows.set(row, Array.from({ length: COLS }, () => ({ ore: false, gate: true })));
+      g.boss = { x: WIDTH / 2, y: row * TILE - HOVER, hits: BOSS_HITS, state: 'sleep', t: 0, dir: 1 };
+    }
     g.nextRow += 5;
     return;
   }
@@ -207,6 +227,7 @@ function generateFloor(g) {
     tiles[solid[Math.floor(spot * solid.length)]] = { ore: false, relic: id, hp: 0.7 * 1.005 ** depth };
   }
   g.rows.set(row, tiles);
+  g.gapX = (gap + gapSize / 2) * TILE;
 
   const armor = inVoid(depth);
   const speed = armor ? 150 + 80 * Math.max(0, beyond) / (Math.max(0, beyond) + 500) : Math.min(110, 30 + depth * 0.15);
@@ -223,10 +244,9 @@ function generateFloor(g) {
   }
   if (beyond > 16 && rng() < HOLE_CHANCE) g.holes.push({ x: TILE + rng() * (WIDTH - 2 * TILE), y: (row - 2) * TILE });
   g.nextRow += 4 + Math.floor(rng() * 2);
-  // El último piso antes de la puerta deja sitio para pasar.
-  if (g.seal && row < DOOR_ROW && g.nextRow > DOOR_ROW - 3) g.nextRow = DOOR_ROW;
-  // Y el Devorador necesita sitio.
-  if (!g.open && row < BOSS_ROW && g.nextRow > BOSS_ROW - 9) g.nextRow = BOSS_ROW;
+  // El Devorador necesita sitio; la puerta sola, solo para pasar.
+  const room = !g.open ? 9 : g.seal ? 3 : 0;
+  if (room && row < BOSS_ROW && g.nextRow > BOSS_ROW - room) g.nextRow = BOSS_ROW;
 }
 
 const collides = g =>
@@ -400,7 +420,7 @@ function touchBoss(g, feetBefore, falling) {
 function defeatBoss(g) {
   g.bossDown = { x: g.boss.x, y: g.boss.y };
   g.boss = null;
-  g.rows.set(BOSS_ROW, Array(COLS).fill(null));
+  g.rows.set(BOSS_ROW, g.seal ? lairFloor(g.x) : Array(COLS).fill(null));
   STOCK.forEach((_, mineral) => collect(g, mineral, BOUNTY));
   g.oxygen = g.stats.tank;
 }
@@ -424,6 +444,7 @@ function digAhead(g, viewHeight) {
 export function step(g, input, viewHeight = 800) {
   if (g.over) return;
   const dt = STEP;
+  if (g.daily) viewHeight = DAILY_VIEW;
   digAhead(g, viewHeight);
 
   g.drag = 0;
@@ -448,13 +469,16 @@ export function step(g, input, viewHeight = 800) {
 
   g.depth = Math.max(g.depth, depthAt(g.y));
   // Antes que el aire: en el mismo paso, llegar a la puerta gana a quedarse sin él.
-  if (g.grounded && tileAt(g, g.x, g.y + HALF_H + 1)?.door) {
+  const onDoor = g.grounded && [-HALF_W, HALF_W].some(dx => tileAt(g, g.x + dx, g.y + HALF_H + 1)?.door); // basta un pie
+  g.doorHold = onDoor && !input.left && !input.right && !input.jet ? g.doorHold + dt : 0;
+  const drain = (oxygenDrain(depthAt(g.y), g.stats.suit) * g.hard + (g.jetting ? g.stats.jet : 0)) * dt;
+  if (onDoor && (g.doorHold >= DOOR_HOLD || g.oxygen <= drain)) {
     g.won = g.over = true;
-    g.depth = DOOR;
+    g.depth = Math.max(g.depth, DOOR);
     g.oxygen = Math.max(0, g.oxygen);
     return;
   }
-  g.oxygen -= (oxygenDrain(depthAt(g.y), g.stats.suit) * g.hard + (g.jetting ? g.stats.jet : 0)) * dt;
+  g.oxygen -= drain;
   if (g.oxygen <= 0) {
     g.oxygen = 0;
     g.over = true;

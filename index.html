@@ -22,7 +22,12 @@
   #sound .off { fill: var(--red); display: none; }
   #sound [aria-pressed="false"] svg { fill: var(--dim); }
   #sound [aria-pressed="false"] .off { display: inline; fill: var(--red); }
-  #menu { position: absolute; inset: 48px 0 0; overflow-y: auto; padding: 16px 8px; background-color: var(--night); background-size: 80px; text-align: center; scrollbar-color: var(--edge) var(--night); }
+  /* El menú es una galería de la mina: tierra, madera y hierro en vez de los morados de la partida. */
+  #menu, #again { --night: var(--hell1); --panel: var(--earth1); --edge: var(--earth3); --dim: var(--bone2); }
+  /* Aparte: sin :has se descartaría la regla entera. */
+  main:has(> #menu:not([hidden])) > #sound { --night: var(--hell1); --panel: var(--earth1); --edge: var(--earth3); --dim: var(--bone2); }
+  /* Capas de MENU_LAYERS (src/art.js): dos faroles, dintel, dos postes y roca. Se desplazan con el contenido. */
+  #menu { position: absolute; inset: 48px 0 0; overflow-y: auto; padding: 24px max(8px, calc(50% - 200px)) 16px; background-color: var(--earth1); background-position: left 14px top 18px, right 14px top 18px, left top, left top, right top, left top; background-size: 54px 68px, 54px 68px, 80px 20px, 16px 128px, 16px 128px, 192px 192px; background-repeat: no-repeat, no-repeat, repeat-x, repeat-y, repeat-y, repeat; background-attachment: local; image-rendering: pixelated; text-align: center; scrollbar-color: var(--edge) var(--night); }
   #menu[hidden] { display: none; }
   #menu:focus, #goal:focus { outline: none; }
   /* Tras morir, el menú emerge del negro por escalones (mismo tiempo que la espera de src/main.js). */
@@ -50,8 +55,18 @@
   button:enabled:active { transform: translateY(2px); }
   button:disabled { color: var(--dim); background: var(--night); cursor: default; }
   button:focus-visible { outline: 4px solid var(--yellow); outline-offset: 4px; }
-  #start { margin: 12px 0 20px; }
+  #start { margin: 12px 0 16px; }
   #start:enabled { background: var(--yellow); color: var(--void); font-size: 32px; line-height: 32px; box-shadow: inset 0 2px 0 var(--lava4), inset 0 -6px 0 var(--lava3), 0 0 0 2px var(--earth4); }
+  /* Reto diario: tarjeta aparte en turquesa, para no competir con el amarillo de «Descender». */
+  #daily { display: grid; gap: 8px; margin: 0 2px 22px; padding: 8px; background: var(--void); border: 2px solid var(--teal); box-shadow: 0 0 0 2px var(--void), 0 0 0 4px var(--tealDark); }
+  #daily p { margin: 0; }
+  #challenge { display: flex; justify-content: center; align-items: center; gap: 10px; min-height: 48px; }
+  #challenge:enabled { background: var(--tealDark); box-shadow: inset 0 2px 0 var(--teal), inset 0 -4px 0 var(--night), 0 0 0 2px var(--teal); }
+  #challenge img { width: 16px; height: 16px; flex: none; }
+  #daily-marks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #daily-marks > span { padding: 4px; background: var(--night); }
+  #daily-marks b { display: block; font-weight: 400; font-size: 32px; line-height: 32px; color: var(--cyan); }
+  #daily-marks b.none { font-size: 16px; color: var(--dim); }
   #shop { display: grid; gap: 10px; padding: 0 2px 4px; }
   #shop button { display: grid; grid-template-columns: 32px 1fr; align-items: center; gap: 6px 8px; padding: 6px 6px 8px; text-align: left; }
   #shop .slot { display: grid; place-items: center; width: 32px; height: 32px; background: var(--void); border: 2px solid var(--edge); }
@@ -69,11 +84,18 @@
   /* El icono de la materia oscura cabe en el renglón sin hundir la cifra. */
   .price .state .ore { vertical-align: top; margin: 1px 0; }
   .price .missing .state { color: var(--red); }
+  /* En el tope no es «no te llega»: tarjeta encendida en turquesa, sin precio ni rojo, con la flecha que da en el techo. */
+  #shop button.capped:disabled { background: var(--tealDark); border-color: var(--void); box-shadow: inset 0 4px 0 var(--mint), 0 0 0 2px var(--teal); }
+  #shop button.capped:disabled b { color: var(--mint); }
+  #shop button.capped:disabled small { color: var(--white); }
+  #shop button.capped .slot { border-color: var(--mint); }
+  .price.capped { grid-template-columns: 16px 1fr; align-items: center; gap: 8px; padding: 6px; white-space: normal; color: var(--mint); }
+  .price.capped::before { content: ''; width: 16px; height: 16px; background: var(--cap) 0 0 / 16px; image-rendering: pixelated; }
   #journal { margin-top: 16px; background: var(--void); border: 2px solid var(--edge); text-align: left; }
   #journal summary { min-height: 56px; padding: 10px; cursor: pointer; }
   #journal summary:focus-visible { outline: 4px solid var(--yellow); outline-offset: 2px; }
   .progress { display: grid; grid-template-columns: repeat(15, 1fr); gap: 2px; margin-top: 8px; }
-  .progress span { height: 8px; background: var(--edge); }
+  .progress span { height: 8px; background: var(--earth2); }
   .progress .got { background: var(--yellow); box-shadow: inset 0 -2px 0 var(--earth4); }
   #journal ol { display: grid; gap: 8px; margin: 0; padding: 0 8px 8px; list-style: none; }
   /* Cada ficha lleva el color de su zona. */
@@ -112,23 +134,30 @@
   #seal { display: block; width: 98px; height: 98px; margin: 0 auto; }
   #goal .badge { justify-self: center; padding: 2px 10px; border: 2px solid var(--edge); color: var(--muted); }
   #goal p { margin: 0; color: var(--white); }
+  /* Lo que se gana, en amarillo; lo que se pierde, justo debajo y en rojo. */
+  #goal #gain { padding: 8px; border: 2px solid var(--earth4); color: var(--yellow); }
+  #goal #gain .lose { display: block; margin-top: 8px; padding-top: 8px; border-top: 2px solid var(--red); color: var(--red); }
   #goal .price { text-align: left; }
   #goal.forged { border-color: var(--yellow); box-shadow: 0 0 0 2px var(--void), 0 0 0 4px var(--earth4); }
   #goal.forged h2 { color: var(--yellow); }
   #goal.forged .badge { background: var(--yellow); border-color: var(--yellow); color: var(--void); }
-  /* Otra vuelta: lo que se pierde en rojo, lo que se queda en verde, y el «sí» aparte. */
-  #again { width: calc(100% - 16px); max-width: 300px; padding: 12px; background: var(--night); color: var(--white); border: 2px solid var(--edge); text-align: center; }
+  /* Otra vuelta: lo que se gana en amarillo y primero, lo que se pierde en rojo, lo que se queda en verde, y el «sí» aparte. */
+  #again { width: calc(100% - 16px); max-width: 300px; padding: 10px; background: var(--night); color: var(--white); border: 2px solid var(--edge); text-align: center; }
   #again::backdrop { background: var(--void); opacity: .85; }
-  #again h2 { margin: 0; font-size: 32px; line-height: 32px; font-weight: 400; }
-  #again p { margin: 0 0 10px; }
-  #again .lose, #again .keep { margin-bottom: 10px; padding: 8px; background: var(--void); border: 2px solid; text-align: left; }
+  #again h2 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 400; }
+  #again p { margin: 0 0 8px; }
+  #again #won { padding: 8px; background: var(--earth1); border: 2px solid var(--yellow); box-shadow: inset 0 -4px 0 var(--earth2); color: var(--yellow); }
+  #again #won .title { display: block; font-size: 32px; line-height: 32px; }
+  #again .lose, #again .keep { margin-bottom: 6px; padding: 6px 8px; background: var(--void); border: 2px solid; text-align: left; }
   #again .lose { border-color: var(--red); }
   #again .lose h2 { color: var(--red); }
+  #again .lose p { margin: 4px 0 0; color: var(--red); }
   #again .keep { border-color: var(--mint); }
   #again .keep h2 { color: var(--mint); }
-  #again ul { margin: 4px 0 0; padding-left: 18px; }
+  #again ul { margin: 2px 0 0; padding-left: 18px; }
   #again li { list-style: square; }
-  #again form { display: grid; gap: 20px; padding: 2px; }
+  #again form { display: grid; gap: 12px; padding: 2px; }
+  #again button { min-height: 44px; }
   #again [value="yes"]:enabled { background: var(--void); color: var(--red); box-shadow: 0 0 0 2px var(--red); }
   /* El final: estampa y frase; el amanecer lo llena todo de luz. */
   #ending { position: absolute; inset: 48px 0 0; height: calc(100% - 48px); display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 16px; padding: 12px; background: var(--void); box-shadow: none; }
@@ -166,6 +195,12 @@
     <p id="warning" role="alert"></p>
     <ul id="inventory" aria-label="Minerales"></ul>
     <button id="start"></button>
+    <section id="daily" aria-label="Reto diario">
+      <button type="button" id="challenge"><img alt=""><span></span></button>
+      <!-- Los .sr completan la frase que se anuncia al volver del reto. -->
+      <p id="daily-marks"><span>Reto de hoy<span class="sr">: </span><b></b><span class="sr">. </span></span><span>Mejor reto<span class="sr">: </span><b></b><span class="sr">.</span></span></p>
+      <p>Todos juegan el mismo pozo con el mismo equipo. Solo cuenta la profundidad.</p>
+    </section>
     <div id="rounds" hidden><canvas width="56" height="36" aria-hidden="true"></canvas><p></p></div>
     <section id="goal" tabindex="-1" aria-label="El sello" hidden>
       <h2>El sello</h2>
@@ -174,6 +209,7 @@
       <p></p>
       <div class="price"></div>
       <button type="button" id="forge">Forjar el sello</button>
+      <p id="gain"></p>
       <button type="button" id="restart">Empezar otra vuelta</button>
     </section>
     <div id="shop"></div>
@@ -183,15 +219,16 @@
   <button type="button" id="ending" hidden><canvas width="140" height="120" aria-hidden="true"></canvas><span></span><small>Toca o pulsa una tecla</small></button>
   <dialog id="again" aria-label="Empezar otra vuelta">
     <p></p>
+    <p id="won"></p>
     <div class="lose">
       <h2>Pierdes</h2>
       <ul><li>Niveles del equipo: <span id="lost-levels"></span></li><li>Minerales: <span id="lost-minerals"></span></li></ul>
+      <p>El pozo será más duro y habrá que vencer otra vez al Devorador.</p>
     </div>
     <div class="keep">
       <h2>Conservas</h2>
       <ul><li>El récord</li><li>Las reliquias y sus ventajas</li><li>Las rayas del casco</li><li>El límite diario</li></ul>
     </div>
-    <p>El pozo será más duro y dará más mineral.</p>
     <form method="dialog">
       <button value="no" autofocus>Cancelar</button>
       <button value="yes">Borrar y empezar otra vuelta</button>

@@ -8,7 +8,10 @@ A partir de 700 m empieza The Void: vetas dobles, enemigos con coraza y un pozo 
 
 El jetpack gasta el mismo aire con el que se respira. Las mejoras son pico, jetpack, linterna, traje, oxígeno, botas, casco y cesta. En cada zona hay tres reliquias, una como mucho por descenso; las encontradas se leen en el Diario del menú. Completar las tres de una zona da una ventaja permanente.
 
-Reunirlas todas abre un último objetivo y, después, la opción de empezar otra vuelta en un pozo más duro y con más mineral.
+Reunirlas todas abre un último objetivo, una puerta en la sala del Devorador, y después la opción de empezar otra vuelta en un pozo más duro y con más mineral. Las mejoras tienen tope en cada vuelta: la primera llega hasta el nivel 16 de la tienda y cada vuelta nueva empieza 5 niveles más arriba y sube el tope otros 5.
+
+## Reto diario
+Un descenso aparte, para competir por profundidad: cada día, el mismo pozo y el mismo equipo (nivel 10) para todos, un solo intento y sin jefe. No da nada ni gasta el descenso normal; se guardan la mejor marca de hoy y la de siempre.
 
 ## Jugar en local
 `npm start` y abre http://localhost:8000. Desde un móvil en la misma red, usa la IP del ordenador. Necesita Python 3; no hay nada que instalar.

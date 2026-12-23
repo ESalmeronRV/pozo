@@ -1,10 +1,11 @@
-import { createGame, step, STEP, DOOR, PERKS, activePerks, statBonus, doorNear, bossAwake, UPGRADES, STOCK, WILD, VOID, HORIZON, cost } from './game.js';
+import { createGame, createDaily, step, STEP, DOOR, PERKS, activePerks, statBonus, doorNear, bossAwake, roundYield, UPGRADES, STOCK, WILD, VOID, HORIZON, cost } from './game.js';
 import {
-  load, update, storageOk, dayKey, seedFor, canPlay, nextRunAt, startRun, recordRun, buy,
+  load, update, storageOk, dayKey, seedFor, canPlay, nextRunAt, startRun, recordRun, buy, levelCap, startLevel, lostLevels,
   forgeSeal, newRound, completedRounds, helmetMarks, priceParts, affordable, SEAL_PRICE,
+  dailySeed, canPlayDaily, startDaily, recordDaily, shownMark,
 } from './save.js';
 import { RELICS, ENDING, NEW_ROUND } from './lore.js';
-import { PALETTE, WALLS, ORE_ICONS, UPGRADE_ICONS, RELIC_ICONS, RELIC_SHADOWS, ZONE_NAMES, zoneAt } from './art.js';
+import { PALETTE, MENU_LAYERS, ORE_ICONS, UPGRADE_ICONS, RELIC_ICONS, RELIC_SHADOWS, ZONE_NAMES, ICON_CHALLENGE, ICON_WAIT, ICON_CAP, zoneAt } from './art.js';
 import { resize, render, drawTitle, drawSeal, drawHelmet, drawEnding, DEATH_TIME, MARK_TIME, MARK_CUT } from './scene.js';
 import {
   initAudio, createWatcher, setScene, setDoor, endingScene, sfx, die, prefs, setPref, ZONE_SCENES,
@@ -21,8 +22,9 @@ const listMinerals = counts => counts.flatMap((n, i) => (n ? [`${STOCK[i].name} 
 
 for (const [name, color] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${name}`, color);
 $('meta[name="theme-color"]').content = PALETTE.night;
-menu.style.backgroundImage = `url(${WALLS[3].toDataURL()})`;
+menu.style.backgroundImage = MENU_LAYERS.map(layer => `url(${layer.toDataURL()})`).join();
 drawTitle($('#title'));
+document.documentElement.style.setProperty('--cap', `url(${ICON_CAP.toDataURL()})`);
 
 initAudio();
 
@@ -35,6 +37,7 @@ let raf = 0;
 let marking = null; // { t, calm, runs, marks } mientras se graba la raya, antes de caer
 let dying = null; // { t, calm } mientras dura la secuencia de muerte
 let ending = null; // { line, at } mientras se cuenta el final
+let lateDay = ''; // día del reto acabado pasada la medianoche: su marca sigue a la vista
 let held = false; // tras morir, las teclas que siguen pulsadas solo repiten: no cuentan
 const taps = new Set(); // punteros que bajaron ya durante la secuencia
 
@@ -171,12 +174,14 @@ function frame(time) {
   draw(input);
   const gained = game.minerals.map((n, i) => n - before[i]);
   const relics = game.relics.slice(relicsBefore);
-  if (gained.some(Boolean)) live.textContent = listMinerals(game.minerals);
+  if (gained.some(Boolean) && !game.daily) live.textContent = listMinerals(game.minerals);
   if (relics.length) live.textContent = `Reliquia encontrada: ${relics.map(i => RELICS[i].name).join(', ')}`;
   if (!awake && bossAwake(game)) live.textContent = 'El Devorador despierta. Cáele encima cuando pare.';
-  if (!down && game.bossDown) live.textContent = 'Devorador vencido. El Horizonte se abre.';
+  if (!down && game.bossDown) live.textContent = `Devorador vencido. El Horizonte se abre.${game.seal ? ' Al otro lado, la puerta: quédate quieto en ella para cruzarla.' : ''}`;
   let sealed = false;
-  if (gained.some(Boolean) || relics.length || game.depth !== depth || game.over) {
+  if (game.daily) { // solo cuenta la profundidad
+    if (game.depth !== depth) update(save => recordDaily(save, game.day, game.depth));
+  } else if (gained.some(Boolean) || relics.length || game.depth !== depth || game.over) {
     sealed = update(save => recordRun(save, gained, game.minerals, game.depth, game.relics, { round: game.round, won: game.won, slain: Boolean(game.bossDown) }));
   }
   // No es una muerte: ya está guardado. Si otra pestaña ya había sellado o reiniciado, no hay final que contar.
@@ -220,19 +225,22 @@ function dyingFrame(elapsed) {
 // ■ APARECE EL MENÚ: al terminar la secuencia o al saltarla.
 function endDeath() {
   cancelAnimationFrame(raf);
+  const daily = game?.daily;
+  if (daily && game.day !== dayKey(new Date())) lateDay = game.day;
   game = dying = null;
   releaseAll();
-  returnToMenu();
+  returnToMenu(daily ? '#daily-marks' : '#summary');
 }
 
-function returnToMenu() {
+function returnToMenu(result = '#summary') {
   setScene('title');
   // Mientras aparece no responde: ni el toque que salta ni uno de jugar deben pulsar un botón.
   menu.inert = true;
   menu.classList.add('arrive');
   showMenu();
   menu.scrollTop = 0;
-  live.textContent = $('#summary').textContent;
+  if (result === '#daily-marks') $('#daily').scrollIntoView({ block: 'center' }); // la marca, a la vista
+  live.textContent = $(result).textContent;
   setTimeout(() => {
     expirePresses();
     menu.inert = false;
@@ -297,11 +305,26 @@ function start() {
   marking = { t: 0, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, runs, marks: helmetMarks(save), slain: slain > 0 };
   game = createGame(DAILY_LIMIT ? seedFor(day) : Date.now(), levels, relics, { round, seal, open });
   watcher = createWatcher(relics);
+  enter(`Descenso ${runs}`);
+}
+
+// Sin raya en el casco: el reto no es un descenso de la partida.
+function startChallenge() {
+  const day = dayKey(new Date());
+  if (!update(save => startDaily(save, day, DAILY_LIMIT))) return showMenu();
+  marking = null;
+  game = createDaily(dailySeed(day));
+  game.day = day;
+  watcher = createWatcher();
+  enter('Reto diario');
+}
+
+function enter(message) {
   sfx('button');
   setScene(ZONE_SCENES[0]);
   menu.hidden = true;
   menu.classList.remove('arrive');
-  live.textContent = `Descenso ${runs}`;
+  live.textContent = message;
   pending = 0;
   lastTime = performance.now();
   raf = requestAnimationFrame(frame);
@@ -385,13 +408,33 @@ function showJournal(found) {
   $('#journal ol').replaceChildren(...RELICS.map((relic, i) => relicCard(relic, i, found.includes(i))));
 }
 
+const waitUntil = (date, now) => {
+  const minutes = Math.ceil((date - now) / 60000);
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+};
+
 function refreshStart(save) {
   const now = new Date();
-  const ready = !DAILY_LIMIT || canPlay(save, dayKey(now));
-  const minutes = Math.ceil((nextRunAt(save) - now) / 60000);
+  const today = dayKey(now);
+  const ready = !DAILY_LIMIT || canPlay(save, today);
   $('#start').disabled = !ready;
-  $('#start').textContent = ready ? 'Descender' : `Próximo descenso en ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  $('#start').textContent = ready ? 'Descender' : `Próximo descenso en ${waitUntil(nextRunAt(save), now)}`;
+
+  const { day, best } = save.daily;
+  const { label, depth } = shownMark(save, today, { limited: DAILY_LIMIT, late: lateDay });
+  const open = !DAILY_LIMIT || canPlayDaily(save, today);
+  $('#challenge').disabled = !open;
+  $('#challenge span').textContent = open ? 'Reto diario' : `Próximo reto en ${waitUntil(nextRunAt({ lastDay: day }), now)}`;
+  const icon = challengeIcons[open ? 0 : 1];
+  if ($('#challenge img').src !== icon) $('#challenge img').src = icon;
+  $('#daily-marks span').firstChild.data = label;
+  const marks = [depth === null ? 'sin jugar' : `${depth} m`, best ? `${best} m` : 'ninguno'];
+  document.querySelectorAll('#daily-marks b').forEach((node, i) => {
+    node.textContent = marks[i];
+    node.classList.toggle('none', !marks[i].endsWith(' m'));
+  });
 }
+const challengeIcons = [ICON_CHALLENGE, ICON_WAIT].map(icon => icon.toDataURL());
 
 // El sello: no se enseña nada hasta tener todas las reliquias.
 function showGoal(save) {
@@ -413,12 +456,21 @@ function showGoal(save) {
   $('#goal .badge').textContent = save.sealed ? 'Puerta sellada' : save.seal ? 'Sello forjado'
     : `Sin forjar: ${ready.filter(Boolean).length} de ${ready.length} minerales`;
   $('#goal p').textContent = save.sealed ? 'La puerta está sellada. Puedes seguir bajando.'
-    : save.seal ? `Llevas el sello. La puerta está a ${DOOR} m.`
-      : `Forja el sello y llévalo a la puerta, a ${DOOR} m.`;
+    : save.seal ? `Llevas el sello. La puerta está a ${DOOR}\u00a0m.`
+      : `Forja el sello y llévalo a la puerta, a ${DOOR}\u00a0m.`;
   $('#goal .price').hidden = $('#forge').hidden = !pending;
   $('#goal .price').replaceChildren(...parts.map(priceLine));
   $('#forge').disabled = !affordable(save, SEAL_PRICE);
   $('#restart').hidden = !save.sealed;
+  $('#gain').replaceChildren(
+    span('', `Otra vuelta: ${nextRound(save.round)}`), ' ', span('lose', 'Pierdes niveles y minerales, y el pozo será más duro.'),
+  );
+}
+
+// Qué da la vuelta siguiente. Los niveles, como los numera la tienda (el 0 es el 1).
+function nextRound(round) {
+  const next = round + 1;
+  return `empiezas con el equipo en el nivel ${startLevel(next) + 1}, el tope sube al ${levelCap(next) + 1} y el mineral extra pasa a +${Math.round(100 * (roundYield(next) - 1))} %.`;
 }
 
 // El botón pulsado desaparece: el foco pasa al sello y se anuncia lo que ha pasado.
@@ -430,7 +482,7 @@ function goalDone(sound, message) {
 }
 
 $('#forge').onclick = () => {
-  if (update(forgeSeal)) goalDone('forge', `Sello forjado. Llévalo a la puerta, a ${DOOR} m.`);
+  if (update(forgeSeal)) goalDone('forge', `Sello forjado. Llévalo a la puerta, a ${DOOR}\u00a0m.`);
   else showMenu();
 };
 
@@ -442,8 +494,9 @@ $('#restart').onclick = () => {
   const save = load();
   askedRound = save.round;
   const sum = values => values.reduce((total, n) => total + n, 0);
-  $('#lost-levels').textContent = sum(Object.values(save.levels));
+  $('#lost-levels').textContent = lostLevels(save);
   $('#lost-minerals').textContent = sum(save.minerals);
+  $('#won').replaceChildren(span('title', 'Ganas:'), ' ', span('', nextRound(save.round)));
   // Un doble toque sobre «Empezar otra vuelta» no llega a confirmar: el «sí» tarda un momento en activarse.
   yes.disabled = true;
   clearTimeout(arming);
@@ -472,7 +525,7 @@ function showMenu() {
   });
   // La materia oscura no se enseña hasta haber pasado el Devorador; él se insinúa desde The Void.
   stockCounts[WILD].parentElement.hidden = !save.slain && !save.minerals[WILD];
-  $('#omen').hidden = save.best < VOID || save.seal; // con el sello, la puerta está antes
+  $('#omen').hidden = save.best < VOID;
   $('#omen').textContent = save.open ? `El paso a ${HORIZON} m está abierto. Cuanto más hondo, más da cada veta.`
     : save.slain ? `El Devorador ha vuelto a cerrar el paso a ${HORIZON} m.`
       : `Algo enorme respira a ${HORIZON} m y no deja pasar a nadie.`;
@@ -483,10 +536,16 @@ function showMenu() {
     button.querySelector('b').textContent = `${name} ${level + 1}`;
     // Dos trozos: si no caben, parten por la flecha.
     const show = l => label(value(l) + (bonus[id] ?? 0));
-    button.querySelector('small').replaceChildren(span('', `${show(level)} →`), ' ', span('', show(level + 1)));
+    const capped = level >= levelCap(save.round);
+    button.querySelector('small').replaceChildren(...(capped ? [span('', show(level))]
+      : [span('', `${show(level)} →`), ' ', span('', show(level + 1))]));
     const price = cost(id, level);
-    button.querySelector('.price').replaceChildren(...priceParts(save, price).map(priceLine));
-    button.disabled = !affordable(save, price);
+    button.classList.toggle('capped', capped);
+    button.querySelector('.price').classList.toggle('capped', capped);
+    button.querySelector('.price').replaceChildren(...(capped
+      ? ['Tope de esta vuelta. Cerrar la vuelta lo sube.']
+      : priceParts(save, price).map(priceLine)));
+    button.disabled = capped || !affordable(save, price);
   }
   showJournal(save.relics);
   showGoal(save);
@@ -494,6 +553,7 @@ function showMenu() {
 }
 
 $('#start').onclick = start;
+$('#challenge').onclick = startChallenge;
 $('#journal summary').onclick = () => sfx('button'); // al abrirlo y al cerrarlo
 setInterval(() => { if (!game) refreshStart(load()); }, 1000);
 addEventListener('storage', () => { if (!game && !ending) showMenu(); });

@@ -64,8 +64,13 @@ test('el aviso de poco aire suena al cruzar el umbral y se repite sin amontonars
   g.oxygen = g.stats.tank * 0.26;
   assert.equal(count(run(g, watcher, 5), 'alarm'), 0);
   g.oxygen = g.stats.tank * 0.24;
-  assert.equal(count(run(g, watcher, 100), 'alarm'), 1);
+  assert.equal(count(run(g, watcher, 170), 'alarm'), 1); // cada 3 s
   assert.equal(count(run(g, watcher, 20), 'alarm'), 1);
+  g.oxygen = g.stats.tank * 0.09; // al entrar en crítico, a los 0,8 s; luego cada 1,2 s
+  assert.equal(count(run(g, watcher, 48), 'alarm'), 0);
+  assert.equal(count(run(g, watcher, 1), 'alarm'), 1);
+  assert.equal(count(run(g, watcher, 71), 'alarm'), 0);
+  assert.equal(count(run(g, watcher, 1), 'alarm'), 1);
 });
 
 test('la reliquia suena una vez al romper su casilla, y picarla se distingue', () => {
@@ -136,12 +141,39 @@ test('la tercera reliquia de una zona suena además a ventaja, una sola vez', ()
   assert.equal(count(second, 'perk'), 0);
 });
 
-test('la puerta solo se nota con el sello, en los últimos 80 m', () => {
-  const at = meters => meters / 2 * TILE;
-  assert.equal(doorNear({ seal: false, y: at(700) }), 0);
-  assert.equal(doorNear({ seal: true, y: at(620) }), 0);
-  assert.equal(doorNear({ seal: true, y: at(660) }), 0.5);
-  assert.equal(doorNear({ seal: true, y: at(700) }), 1);
+test('la puerta solo se nota con el sello y sin jefe, a 80 m por arriba y por abajo', () => {
+  const near = (meters, extra) => doorNear({ seal: true, open: true, y: meters / 2 * TILE, ...extra });
+  assert.deepEqual([920, 960, 1000, 1040, 1100].map(m => near(m)), [0, 0.5, 1, 0.5, 0]);
+  assert.equal(near(1000, { seal: false }), 0);
+  assert.equal(near(1000, { open: false }), 0, 'mientras vive el Devorador no suena');
+  assert.equal(near(1000, { open: false, bossDown: {} }), 1);
+});
+
+test('cruzar la puerta suena gema a gema, y soltarla solo si ya había alguna', () => {
+  const g = onFloor({ ore: false, door: true });
+  const watcher = createWatcher();
+  g.doorHold = 0;
+  assert.deepEqual(run(g, watcher, 5).filter(e => e.name === 'gem'), []);
+  assert.equal(count(run(g, watcher, 1, { left: true }), 'doorCancel'), 0, 'sin gemas no hay nada que cancelar');
+  const half = run(g, watcher, 30);
+  assert.deepEqual(half.map(e => e.arg), [0, 1, 2]);
+  const left = run(g, watcher, 5, { left: true });
+  assert.equal(count(left, 'doorCancel'), 1);
+  const whole = run(g, watcher, 90);
+  assert.ok(g.won);
+  assert.deepEqual(whole.map(e => [e.name, e.arg]), [0, 1, 2, 3, 4, 5, 6].map(i => ['gem', i]));
+});
+
+test('la puerta suena al aparecer solo si se lleva el sello', () => {
+  for (const seal of [true, false]) {
+    const g = onFloor();
+    const watcher = createWatcher();
+    g.seal = seal;
+    g.boss = { x: g.x, y: g.y, hits: 1, state: 'rest', t: 0, dir: 1 };
+    watcher.before(g);
+    g.boss = null;
+    assert.equal(count(watcher.after(g), 'doorOpen'), Number(seal));
+  }
 });
 
 test('las partituras tienen compases completos, un acorde por compás y notas válidas', () => {

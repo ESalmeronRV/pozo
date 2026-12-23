@@ -1,10 +1,10 @@
 // Dibujo de la partida en un lienzo de baja resolución que se amplía sin suavizado.
-import { COLS, TILE, WIDTH, HALF_W, HALF_H, ENEMY_R, VOID, HORIZON, BOSS_R, BOSS_HITS, HOLE_REACH, inVoid, bossAwake, depthAt, doorNear } from './game.js';
+import { COLS, TILE, WIDTH, HALF_W, HALF_H, ENEMY_R, VOID, HORIZON, BOSS_R, BOSS_HITS, HOLE_REACH, DOOR_HOLD, inVoid, bossAwake, depthAt, doorNear } from './game.js';
 import {
   PALETTE as P, ZONE_NAMES, zoneAt, pickZone, hash, makeCanvas, textSprite, TILES, EDGES, WALLS, DECOR,
   BACKGROUNDS, ORES, ORE_ICONS, ORE_SHADOWS, ORE_GLINTS, ENEMIES, ENEMY_EYES, MINER, MINER_HURT, MINER_BLOCK,
   MINER_DEAD, BUBBLES, PICK, FLAME, HEADFRAME, RELIC_ICONS, RELICS_BURIED, TWINKLE, ICON_AIR, ICON_BURN, ICON_SHIELD,
-  SEAL, SEAL_RINGS, SEAL_GEMS, DOOR_ART, helmet, visibleMarks, markLine,
+  SEAL, SEAL_RINGS, SEAL_GEMS, DOOR_ART, DOOR_HATCH, HATCH_GEMS, helmet, visibleMarks, markLine, ICON_CHALLENGE,
 } from './art.js';
 import { RELICS } from './lore.js';
 
@@ -163,10 +163,7 @@ function drawTiles(g, camera, time) {
     if (y > height || y < -26) continue;
     tiles.forEach((tile, col) => {
       if (!tile) return;
-      if (tile.door) { // la puerta es una sola pieza, del ancho del pozo y hasta el fondo
-        if (!col) image(DOOR_ART, offset, y);
-        return;
-      }
+      if (tile.door) return; // tiene luz propia: la pinta drawDoor, por delante de la oscuridad
       const x = offset + col * CELL;
       if (tile.gate) { // el piso que guarda el Devorador: unas fauces cerradas, sin veta y con luz propia
         image(TILES[6][col % 3], x, y);
@@ -462,10 +459,79 @@ function drawGlint(g, camera, dark) {
   ctx.globalAlpha = 1;
 }
 
+// --- La puerta, en la sala del Devorador ---
+const LAIR_ROW = HORIZON / 2; // cada fila son 2 m
+// Primera columna de la puerta, o -1 si la sala no está o no tiene puerta.
+const doorColumn = g => g.rows.get(LAIR_ROW)?.findIndex(tile => tile?.door) ?? -1;
+
+// Dos caminos a la vista: en la puerta, luz fría que sube (quedarse); en el hueco, flechas que bajan (seguir).
+function drawDoor(g, camera, time) {
+  const col = doorColumn(g);
+  if (col < 0) return;
+  const x = offset + col * CELL, y = LAIR_ROW * CELL - camera, w = DOOR_HATCH.width;
+  if (y > height + 4 || y < -60) return;
+  const since = ago(time, fallTimes(g, time).down); // Infinity si el Devorador ya había caído antes
+  const hold = Math.min(1, g.doorHold / DOOR_HOLD);
+
+  // La columna de luz: al aparecer llega hasta arriba y se recoge a saltos.
+  if (since > 0.35) {
+    const tall = since < 1.1 ? y : Math.min(56, Math.ceil((since - 1.1) * 8 + 1) * 8);
+    ctx.globalAlpha = since < 1.1 ? 0.14 : 0.09;
+    for (const [inset, part] of [[2, 1], [8, 0.66], [16, 0.4]]) fill(x + inset, y - Math.round(tall * part), w - inset * 2, Math.round(tall * part), P.mint);
+    if (hold) { // sube alrededor del minero mientras cruza
+      const up = Math.ceil(hold * 7) * 8;
+      ctx.globalAlpha = 0.28;
+      fill(x + 24, y - up, w - 48, up, P.mint);
+      fill(x + 24, y - up, w - 48, 1, P.white);
+    }
+    ctx.globalAlpha = 0.9;
+    for (let i = 0; i < 12; i++) {
+      const rise = (time * (10 + hash(i, 52) * 14 + hold * 40) + hash(52, i) * 44) % 44;
+      fill(x + 3 + Math.floor(hash(i, 54) * (w - 6)), y - 2 - Math.floor(rise), 1, 1 + i % 2, i % 3 ? P.mint : P.cyan);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // La trampilla ocupa su sitio desde el primer instante (ya se pisa): primero en blanco y se revela del centro afuera.
+  if (since >= 1.1) image(DOOR_HATCH, x, y);
+  else {
+    fill(x, y, w, CELL, since < 0.35 ? P.white : P.mint);
+    const half = Math.max(0, Math.ceil((since - 0.35) / 0.75 * 5)) * 8;
+    if (half) ctx.drawImage(DOOR_HATCH, w / 2 - half, 0, half * 2, CELL, x + w / 2 - half, y, half * 2, CELL);
+    const step = Math.floor(since * 12); // esquirlas que saltan de la piedra
+    for (let i = 0; i < 16; i++) {
+      const dx = Math.floor(hash(i, 55) * w), up = Math.round(step * (2 + hash(i, 56) * 3) - step * step * 0.2);
+      if (up > 0) fill(x + dx + (dx < w / 2 ? -step : step) / 2, y - up, 2, 2, i % 2 ? P.stone4 : P.white);
+    }
+  }
+  if (hold) { // el cierre se enciende mineral a mineral, y el canto se llena desde los dos lados
+    HATCH_GEMS.forEach(([gx, gy], i) => { if (hold * 8 >= i + 1) fill(x + gx - 1, y + gy - 1, 2, 2, ORE_GLINTS[i]); });
+    const lit = Math.ceil(hold * w / 2);
+    fill(x, y, lit, 3, P.mint);
+    fill(x + w - lit, y, lit, 3, P.mint);
+    if (hold > 0.9) fill(x + 39, y + 9, 3, 3, P.white);
+  } else HATCH_GEMS.forEach(([gx, gy], i) => fill(x + gx, y + gy, 1, 1, ORE_GLINTS[i]));
+
+  if (since < 0.9) return;
+  // El otro camino: flechas hacia el fondo, en los colores del Horizonte.
+  const middle = col ? offset + col * CELL / 2 : offset + (w + FIELD) / 2;
+  const beat = Math.floor(time * 6) % 4;
+  for (let i = 0; i < 3; i++) {
+    const top = Math.round(y) + 3 + i * 9;
+    for (const [dy, color] of [[1, P.void], [0, i === beat ? P.white : i === (beat + 3) % 4 ? P.holeRim : P.holeLip]]) {
+      for (let k = 0; k < 7; k++) {
+        fill(Math.round(middle) - 14 + k * 2, top + k + dy, 2, 2, color);
+        fill(Math.round(middle) + 12 - k * 2, top + k + dy, 2, 2, color);
+      }
+    }
+  }
+}
+
 // Se anuncia con una luz fría que sube desde abajo: no descubre nada, la linterna sigue mandando.
+// Con la puerta ya en pantalla sobra: la luz sale de ella y el hueco de al lado tiene que quedar limpio.
 function drawDoorCall(g, time) {
   const near = doorNear(g);
-  if (!near) return;
+  if (!near || (doorColumn(g) >= 0 && LAIR_ROW * CELL - (g.y / ART - height * 0.35) < height)) return;
   ctx.globalAlpha = 0.035 * near;
   for (let i = 1; i <= 6; i++) fill(0, height - i * 16, width, i * 16, P.mint);
   ctx.globalAlpha = 0.9 * near;
@@ -662,11 +728,13 @@ function fallTimes(g, time) {
   if (g.jumps > f.jumps) Object.assign(f, { jumps: g.jumps, at: time });
   return f;
 }
+// Segundos desde un suceso. Con movimiento reducido el reloj de la muerte se para en 0: lo ya ocurrido cuenta como antiguo.
+const ago = (time, from) => time >= from ? time - from : Infinity;
 
 function drawFalls(g, camera, time) {
   const { down, at } = fallTimes(g, time);
   const wave = (from, x, y, reach, color) => {
-    const step = Math.floor((time - from) * 14);
+    const step = Math.floor(ago(time, from) * 14);
     if (step < reach) for (const r of [step * 6 + 4, step * 9 + 4]) ring(ctx, offset + Math.round(x / ART), Math.round(y / ART) - camera, r, step % 2 ? color : P.white);
   };
   if (g.bossDown) wave(down, g.bossDown.x, g.bossDown.y, 18, P.lava3);
@@ -674,13 +742,14 @@ function drawFalls(g, camera, time) {
 }
 
 function drawBossHud(g, time) {
-  const note = (value, color) => {
+  const note = (value, color, y = 115) => {
     const sprite = textSprite(value, color);
     const x = offset + Math.round((FIELD - sprite.width) / 2);
-    panel(x - 5, 115, sprite.width + 10, 15, P.night, color);
-    image(sprite, x, 117);
+    panel(x - 5, y, sprite.width + 10, 15, P.night, color);
+    image(sprite, x, y + 2);
   };
-  if (time - fallTimes(g, time).down < OPEN_NOTE) note('El Horizonte se abre', P.lava4);
+  // Abajo, donde estaba la vida del jefe: arriba taparía la puerta, el hueco o al minero mientras la cámara vuelve.
+  if (ago(time, fallTimes(g, time).down) < OPEN_NOTE) note('El Horizonte se abre', P.lava4, height - (g.doorHold > 0 ? 82 : 50));
   if (!bossAwake(g)) return;
   if (g.boss.hits === BOSS_HITS && g.boss.state !== 'hurt') note('Cáele encima cuando pare', P.lava4);
   const x = offset + FIELD / 2 - 62, y = height - 50;
@@ -759,7 +828,7 @@ function drawAir(g, time, dead) {
   const air = g.oxygen / g.stats.tank;
   const low = dead || (air < 0.25 && Math.floor(time * 4) % 2 === 0);
   const burning = g.jetting && !dead;
-  panel(x, 2, 94, 17, P.night, low ? P.red : burning ? P.lava3 : P.edge);
+  panel(x, 2, 94, 17, P.night, low ? P.red : burning ? P.lava3 : g.daily ? P.teal : P.edge);
   image(burning ? ICON_BURN : ICON_AIR, x + 4, 7);
   bar(x + 13, 7, air, low ? P.red : burning ? P.lava3 : P.cyan);
   if (burning) {
@@ -770,19 +839,29 @@ function drawAir(g, time, dead) {
   text(`Aire ${Math.ceil(g.oxygen)}`, x + 59, 6, low ? P.red : burning ? P.lava4 : P.white);
 }
 
+// Distintivo fijo del reto diario, con los mismos colores que su botón.
+function drawChallengeTag() {
+  const label = textSprite('RETO DIARIO', P.white);
+  const x = offset + 2;
+  panel(x, 21, label.width + 18, 14, P.tealDark, P.cyan);
+  image(ICON_CHALLENGE, x + 4, 24);
+  image(label, x + 14, 23);
+}
+
 function drawHud(g, pressed, time, dead) {
   const meters = depthAt(g.y);
   drawAir(g, time, dead);
 
   const right = offset + FIELD - 2;
-  panel(right - 46, 2, 46, 27);
+  panel(right - 46, 2, 46, 27, P.night, g.daily ? P.teal : P.edge);
+  if (g.daily) drawChallengeTag(); // donde iría lo recogido, que aquí no hay
   text(`${meters} m`, right - 5, 5, P.white, 1);
   text(ZONE_NAMES[Math.round(zoneAt(meters))], right - 5, 16, P.muted, 1);
 
   // Lo recogido: solo lo que se tenga, en una tira; salta de fila si no cabe (cifras muy altas).
   let x = offset + 2, y = 31;
   g.minerals.forEach((n, i) => {
-    if (!n) return;
+    if (!n || g.daily) return; // en el reto no se gana nada
     const count = textSprite(String(n), P.white);
     const w = count.width + 12;
     if (x + w > offset + FIELD - 2) { x = offset + 2; y += 12; }
@@ -813,6 +892,21 @@ function drawHud(g, pressed, time, dead) {
   }
 
   drawBossHud(g, time);
+
+  if (g.doorHold > 0) { // cuánto falta para cruzar; cualquier movimiento lo cancela. Abajo, para no tapar al minero
+    const note = textSprite('Muévete para no cruzar', P.mint);
+    const x = offset + Math.round((FIELD - note.width) / 2), y = height - 64;
+    const w = Math.max(100, note.width + 10), left = offset + Math.round((FIELD - w) / 2);
+    panel(left, y, w, 29, P.night, P.mint);
+    image(note, x, y + 2);
+    const full = w - 12;
+    const lit = Math.ceil(full * Math.min(1, g.doorHold / DOOR_HOLD));
+    fill(left + 5, y + 13, full + 2, 12, P.void);
+    fill(left + 6, y + 14, full, 10, P.panel);
+    fill(left + 6, y + 14, lit, 10, P.mint);
+    fill(left + 6, y + 14, lit, 2, P.white);
+    for (let tick = 1; tick < 4; tick++) fill(left + 6 + Math.round(full * tick / 4), y + 14, 1, 10, P.void);
+  }
 
   if (meters > g.stats.suit) {
     const color = Math.floor(time * 3) % 2 ? P.red : P.white;
@@ -892,11 +986,12 @@ export function render(screen, g, pressed, time, death, mark) {
   drawCosmos(body, camera, time);
   if (!death) drawWarp(g, camera, time);
   drawDoorCall(g, time);
+  drawDoor(g, camera, time);
   drawHoles(g, camera, time);
   drawBoss(g, camera, time);
   if (!death) {
     drawFalls(g, camera, time);
-    if (g.boss || g.holes.length) drawMiner(g, camera, time); // por delante de lo que brilla
+    if (g.boss || g.holes.length || doorColumn(g) >= 0) drawMiner(g, camera, time); // por delante de lo que brilla
   }
   drawEyes(g, camera, time, dark);
   if (death) drawBubbles(body, camera, death);
@@ -937,26 +1032,48 @@ export function drawEnding(canvas, line, t, marks, slain) {
   [sealing, knocking, dawn][line]({ c, rect, dim, t, marks, slain });
 }
 
-// Encaja el sello; la luz fría se extiende por la puerta, late dos veces y todo se queda quieto.
-function sealing({ c, rect, dim, t }) {
-  const FIT = 1.4;
-  rect(0, 0, 140, 46, P.bgHell);
-  for (let i = 0; i < 22; i++) { // brasas que se paran en el aire: el pozo contiene el aliento
-    const rise = (Math.min(t, 2.4) * (8 + hash(i, 61) * 14) + hash(61, i) * 46) % 46;
-    rect(Math.floor(hash(i, 62) * 140), 45 - Math.floor(rise), 1, 1, i % 2 ? P.lava3 : P.lava2);
+// En la sala del Devorador: encaja el sello en la trampilla, la luz sube, el pozo late dos veces y todo se queda quieto.
+// El hueco de al lado sigue abierto; sus flechas se apagan.
+function sealing({ c, rect, t }) {
+  const FIT = 1.4, FLOOR = 74;
+  rect(0, 0, 140, 120, P.cosmos1);
+  rect(0, FLOOR + 20, 140, 26, P.hole1);
+  for (let i = 0; i < 46; i++) { // estrellas que caen estiradas y se paran: el pozo contiene el aliento
+    const fall = (Math.min(t, 2.4) * (10 + hash(i, 61) * 18) + hash(61, i) * 120) % 120;
+    rect(8 + Math.floor(hash(i, 62) * 124), Math.floor(fall), 1, 2 + i % 4, [P.holeRim, P.violet, P.aura][i % 3]);
   }
-  c.drawImage(DOOR_ART, -20, 46);
-  dim(0.6, 46);
-  const reach = Math.min(100, Math.max(0, Math.floor((t - FIT) * 8) * 12));
-  if (reach) c.drawImage(DOOR_ART, 90 - reach, 0, reach * 2, Math.min(74, reach), 70 - reach, 46, reach * 2, Math.min(74, reach));
-  c.drawImage(MINER[1][t < FIT ? 5 : 6], 52, 32);
+  for (const x of [0, 132]) { // paredes abiertas del Horizonte
+    for (let y = 0; y < 120; y += 3) rect(x ? 137 : 0, y, 3, 3, hash(x, y) < 0.3 ? P.magenta : P.holeRim);
+  }
+  // La sala: a la izquierda el hueco; a la derecha la trampilla.
+  const x = 56, middle = x + 40;
+  const up = Math.min(9, Math.max(0, Math.floor((t - FIT) * 8))) * 8;
+  if (up) {
+    c.globalAlpha = 0.16;
+    for (const [inset, part] of [[2, 1], [12, 0.8], [24, 0.6]]) rect(x + inset, FLOOR - Math.round(up * part), 80 - inset * 2, Math.round(up * part), P.mint);
+    c.globalAlpha = 1;
+    for (let i = 0; i < 16; i++) rect(x + 4 + Math.floor(hash(i, 66) * 72), FLOOR - 2 - Math.floor((hash(66, i) * up + Math.min(t, 3) * 20) % up), 1, 2, i % 2 ? P.mint : P.cyan);
+  }
+  c.drawImage(DOOR_HATCH, x, FLOOR);
+  if (t >= FIT) {
+    rect(x, FLOOR, 80, 2, P.mint);
+    HATCH_GEMS.forEach(([gx, gy], i) => rect(x + gx - 1, FLOOR + gy - 1, 2, 2, ORE_GLINTS[i]));
+  }
+  c.globalAlpha = 1 - Math.min(4, Math.max(0, Math.floor((t - FIT) * 3))) * 0.2;
+  for (let i = 0; i < 2; i++) {
+    for (let k = 0; k < 7; k++) {
+      for (const dx of [k * 2, 26 - k * 2]) rect(14 + dx, FLOOR + 6 + i * 10 + k, 2, 2, P.holeLip);
+    }
+  }
+  c.globalAlpha = 1;
+  c.drawImage(MINER[1][t < FIT ? 5 : 6], middle - 16, FLOOR - 14);
   const slide = Math.floor(Math.max(0, Math.min(1, (t - 0.5) / (FIT - 0.5))) * 8) / 8;
-  c.drawImage(SEAL, Math.round(58 + 6 * slide), Math.round(28 + 23 * slide));
+  c.drawImage(SEAL, Math.round(middle - 12 + 6 * slide), Math.round(FLOOR - 18 + 22 * slide));
   for (const beat of [FIT, FIT + 0.6]) { // los dos últimos latidos
     const age = t - beat;
     if (age < 0 || age >= 0.4) continue;
     const step = Math.floor(age * 10);
-    for (const r of [10 + step * 9, 9 + step * 9]) ring(c, 70, 57, r, step % 2 ? P.lava3 : P.lava4);
+    for (const r of [10 + step * 9, 9 + step * 9]) ring(c, middle, FLOOR + 10, r, step % 2 ? P.lava3 : P.lava4);
   }
 }
 

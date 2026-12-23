@@ -407,7 +407,7 @@ export const RELIC_ICONS = [
     'kYYYklllkYkYYk', 'kYYYkkkkkYkYYk', 'kYkkYYYYYYYYYk', 'keeeeeeeeeeeek', 'kkkkkkkkkkkkkk', '.kbk......kbk.', '..............',
   ],
 ].map(rows => sprite(rows));
-export const RELIC_SHADOWS = RELIC_ICONS.map(icon => tint(icon, P.edge));
+export const RELIC_SHADOWS = RELIC_ICONS.map(icon => tint(icon, P.earth2));
 
 // Enterrada: una sola pieza grande en una hornacina con marco, distinta de las dos pepitas de una veta.
 export const RELICS_BURIED = RELIC_ICONS.map(icon => paint(20, 20, ({ rect, c }) => {
@@ -510,6 +510,59 @@ export const WALLS = GROUND.map(({ body, shade, speck }, zone) => paint(40, 40, 
   }
 }));
 
+// --- Fondo del menú: la galería de la mina (roca viva y entibado de madera) ---
+// Peñascos irregulares sobre tierra; la baldosa casa consigo misma por los cuatro lados.
+const mineRock = paint(96, 96, ({ rect, dot }) => {
+  const stones = [];
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 6; col++) {
+      stones.push({ x: col * 16 + (row % 2) * 8 + hash(col, row, 41) * 9, y: row * 12 + hash(row, col, 42) * 7, raised: hash(col, row, 43) < 0.65 });
+    }
+  }
+  const wrap = d => d - Math.round(d / 96) * 96;
+  // La piedra de cada píxel, o null en las juntas.
+  const cells = Array.from({ length: 96 * 96 }, (_, i) => {
+    let best = 999, next = 999, found;
+    for (const s of stones) {
+      const d = Math.hypot(wrap(i % 96 - s.x), wrap(Math.floor(i / 96) - s.y) * 1.35);
+      if (d < best) [next, best, found] = [best, d, s];
+      else if (d < next) next = d;
+    }
+    return next - best > 1.8 && found.raised ? found : null;
+  });
+  const at = (x, y) => cells[((y + 96) % 96) * 96 + (x + 96) % 96];
+  rect(0, 0, 96, 96, P.earth1);
+  for (let y = 0; y < 96; y++) {
+    for (let x = 0; x < 96; x++) {
+      const stone = at(x, y);
+      if (stone) dot(x, y, at(x, y - 1) !== stone ? P.bgMineFar : P.bgMine);
+      else if (at(x, y - 1)) dot(x, y, P.hell1); // sombra bajo cada piedra
+      else if (hash(x, y, 44) < 0.025) dot(x, y, P.bgMineFar);
+    }
+  }
+});
+
+const minePost = paint(8, 64, ({ rect }) => {
+  rect(0, 0, 8, 64, P.void);
+  rect(1, 0, 6, 64, P.earth2);
+  rect(2, 0, 1, 64, P.earth3);
+  rect(6, 0, 1, 64, P.earth1);
+  for (const [x, y, h] of [[4, 3, 14], [3, 24, 9], [5, 36, 17], [4, 56, 6]]) rect(x, y, 1, h, P.earth1);
+  rect(0, 45, 8, 4, P.void); // abrazadera de hierro
+  rect(1, 46, 6, 2, P.bone1);
+  rect(3, 46, 1, 1, P.bone3);
+});
+
+const mineLintel = paint(40, 10, ({ rect }) => {
+  rect(0, 0, 40, 10, P.void);
+  rect(0, 0, 40, 8, P.earth2);
+  rect(0, 0, 40, 2, P.earth3);
+  for (const [x, y, w] of [[3, 3, 11], [22, 4, 9], [10, 6, 16], [34, 6, 6]]) rect(x, y, w, 1, P.earth1);
+  rect(29, 1, 2, 6, P.void); // junta de dos tablones, con sus clavos
+  rect(27, 3, 1, 2, P.bone2);
+  rect(32, 3, 1, 2, P.bone2);
+});
+
 // --- Fondos: adornos apagados de cada zona ---
 const lantern = lit => paint(27, 34, ({ rect, line, disc, c }) => {
   c.globalAlpha = 0.14; disc(13, 17, lit ? 13 : 12, P.lava3);
@@ -522,6 +575,8 @@ const lantern = lit => paint(27, 34, ({ rect, line, disc, c }) => {
   rect(10, 20, 7, 2, P.earth1);
 });
 const LANTERNS = [lantern(true), lantern(false)];
+// En el orden de las capas de #menu (index.html).
+export const MENU_LAYERS = [LANTERNS[0], LANTERNS[0], mineLintel, minePost, minePost, mineRock];
 
 const beam = paint(62, 66, ({ rect, line }) => {
   for (const x of [4, 50]) {
@@ -750,6 +805,10 @@ export const ICON_AIR = sprite(['..kkk..', '.kccck.', 'kcwccck', 'kcwccck', 'kcc
 // Con el jetpack encendido sustituye al del aire: llama.
 export const ICON_BURN = sprite(['...k...', '..kOk..', '.kOok..', 'kOoloOk', 'kOllloO', '.kOloOk', '..kkk..']);
 
+// Reto diario: banderín de competición y, mientras toca esperar, reloj de arena.
+export const ICON_CHALLENGE = sprite(['kkkkkkkk', 'kQcccccc', 'kQcwwccc', 'kQcccck.', 'kQcck...', 'kQk.....', 'kQk.....', 'kkk.....']);
+export const ICON_WAIT = sprite(['kkkkkkk.', 'kQQQQQk.', '.kyyyk..', '..kyk...', '..kQk...', '.kQyQk..', 'kQyyyQk.', 'kkkkkkk.']);
+
 export const UPGRADE_ICONS = {
   pick: sprite(['..kkkkk...', '.kQQQQQk..', '..kkkeQQk.', '....kekQQk', '...kek.kQk', '..kek..kQk', '.kek....k.', 'kek.......', 'kk........', '..........']),
   jet: sprite(['.kkk..kkk.', 'kQqqkkQqqk', 'kQqqOOQqqk', 'kQqqOOQqqk', 'kQqqkkQqqk', 'kkkkkkkkkk', '.kOk..kOk.', '.olo..olo.', '..o....o..', '..........']),
@@ -761,8 +820,11 @@ export const UPGRADE_ICONS = {
   basket: sprite(['...kkkk...', '..k....k..', '.k.kk...k.', '.kkcckyyk.', 'kkkkkkkkkk', 'kYeYeYeYek', 'keYeYeYeYk', '.kYeYeYek.', '.keYeYeYk.', '..kkkkkk..']),
 };
 
+// En la tienda, una mejora en el tope de la vuelta: la flecha que da contra el techo.
+export const ICON_CAP = sprite(['yyyyyyyy', 'YYYYYYYY', '........', '...gg...', '..gggg..', '.gggggg.', '...gg...', '...gg...']);
+
 // --- El sello ---
-export const ORE_SHADOWS = ORE_ICONS.map(icon => tint(icon, P.edge));
+export const ORE_SHADOWS = ORE_ICONS.map(icon => tint(icon, P.earth2));
 
 // Dónde va cada mineral en el medallón, en el orden de MINERALS: en círculo, empezando arriba.
 const around = (center, radius) => ORE_STYLES.map((_, i) => {
@@ -775,10 +837,10 @@ export const SEAL_GEMS = around(24, 15);
 export const SEAL_RINGS = [false, true].map(forged => paint(49, 49, ({ disc }) => {
   disc(24, 24, 24, P.void);
   disc(24, 24, 23, forged ? P.yellow : P.bone1);
-  disc(24, 24, 22, forged ? P.earth4 : P.panel);
-  disc(24, 24, 20, P.night);
-  for (const [x, y] of SEAL_GEMS) { disc(x, y, 6, forged ? P.earth4 : P.edge); disc(x, y, 5, P.void); }
-  disc(24, 24, 6, forged ? P.yellow : P.edge);
+  disc(24, 24, 22, forged ? P.earth4 : P.earth1);
+  disc(24, 24, 20, P.hell1);
+  for (const [x, y] of SEAL_GEMS) { disc(x, y, 6, forged ? P.earth4 : P.earth3); disc(x, y, 5, P.void); }
+  disc(24, 24, 6, forged ? P.yellow : P.earth3);
   disc(24, 24, 5, forged ? P.lava2 : P.void);
   if (forged) disc(24, 24, 2, P.lava4);
 }));
@@ -925,6 +987,30 @@ export const DOOR_ART = paint(180, 240, ({ rect, dot, disc }) => {
     for (let x = y % step; x < 180; x += step) dot(x, y, P.void);
   }
 });
+
+// La puerta en la sala del Devorador: una trampilla de cuatro casillas (80x20), lo que mide su piso.
+export const DOOR_HATCH = paint(80, 20, ({ rect, dot, disc }) => {
+  rect(0, 0, 80, 20, P.void);
+  rect(1, 0, 78, 1, P.white);
+  rect(1, 1, 78, 1, P.cyan);
+  rect(1, 2, 78, 1, P.stone4);
+  rect(1, 3, 78, 15, P.stone2);
+  rect(1, 16, 78, 2, P.tealDark);
+  for (const x of [1, 76]) { // herrajes en los cantos
+    rect(x, 3, 3, 15, P.stone3);
+    for (const y of [5, 13]) dot(x + 1, y, P.void);
+  }
+  [7, 19, 56, 68].forEach((x, n) => {
+    rect(x - 2, 5, 9, 9, P.night);
+    RUNES[n].forEach((row, dy) => [...row].forEach((ch, dx) => { if (ch === '#') dot(x + dx, 7 + dy, P.rune); }));
+  });
+  for (const x of [33, 46]) rect(x, 3, 1, 15, P.void);
+  disc(40, 10, 8, P.void);
+  disc(40, 10, 7, P.yellow);
+  disc(40, 10, 5, P.night);
+});
+// Los siete huecos de su cierre, que se encienden mientras se cruza.
+export const HATCH_GEMS = around(0, 4).map(([x, y]) => [40 + x, 10 + y]);
 
 export const ICON_SHIELD = sprite(['kkkkkkk', 'kQwQQQk', 'kQwccQk', 'kQcccQk', 'kQcccQk', '.kQcQk.', '..kQk..', '...k...']);
 

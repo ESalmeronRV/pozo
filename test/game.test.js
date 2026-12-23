@@ -191,7 +191,7 @@ test('comprar descuenta cada mineral y no permite deber ni cambiar uno por otro'
   assert.deepEqual([save.minerals[copper], save.minerals[iron], save.levels.pick], [999 - copperPrice, 0, 3]);
 });
 
-test('cada tier pide su mineral y el anterior, sin nivel máximo', () => {
+test('cada tier pide su mineral y el anterior, también muy por encima de los topes', () => {
   for (const id in UPGRADES) {
     const asked = level => cost(id, level).map(([mineral]) => mineral);
     assert.deepEqual([asked(0), asked(2), asked(4), asked(12), asked(100)], [[0], [1, 0], [2, 1], [6, 5], [6, 5]]);

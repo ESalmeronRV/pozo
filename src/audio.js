@@ -1,6 +1,6 @@
 // Música, ambiente y efectos de POZO, sintetizados con Web Audio: no hay archivos de sonido.
 // Importar el módulo no toca el navegador; todo empieza en initAudio().
-import { STEP, activePerks } from './game.js';
+import { STEP, DOOR_HOLD, activePerks } from './game.js';
 
 // ───────────────────────── Qué ha pasado en la partida ─────────────────────────
 
@@ -9,6 +9,8 @@ const LOW_AIR = 0.25; // el mismo umbral con el que parpadea el HUD
 const CRITICAL_AIR = 0.1;
 
 const zonesDone = found => activePerks(found).filter(Boolean).length;
+// Gemas encendidas al cruzar la puerta: las mismas que dibuja src/scene.js.
+const gemsLit = hold => Math.min(7, Math.floor(hold / DOOR_HOLD * 8));
 
 // Devuelve dos funciones: before(g) antes de step() y after(g) después, que da los sucesos del paso.
 // `found` son las reliquias que ya se tenían al empezar el descenso.
@@ -16,12 +18,13 @@ export function createWatcher(found = []) {
   let prev = null;
   let picking = 0;
   let alarm = 0;
+  let wasCritical = false;
   return {
     before(g) {
       prev = {
         boss: g.boss && { ...g.boss }, jumps: g.jumps,
         minerals: [...g.minerals], veins: g.veins, doubles: g.doubles, stomps: g.stomps, cracks: g.cracks, warps: g.warps, mining: g.mining, invulnerable: g.invulnerable,
-        grounded: g.grounded, jetting: g.jetting, vy: g.vy, relics: g.relics.length, shield: g.shield,
+        grounded: g.grounded, jetting: g.jetting, vy: g.vy, relics: g.relics.length, shield: g.shield, doorHold: g.doorHold,
       };
     },
     after(g) {
@@ -42,7 +45,10 @@ export function createWatcher(found = []) {
       if (g.warps > prev.warps) add('warp');
       if (g.jumps > prev.jumps) add('jump');
       const felled = prev.boss && !g.boss;
-      if (felled) add('bossDown');
+      if (felled) {
+        add('bossDown');
+        if (g.seal) add('doorOpen');
+      }
       else if (g.boss && prev.boss) {
         if (g.boss.hits < prev.boss.hits) add('bossHit', g.boss.hits);
         else if (g.boss.state !== prev.boss.state && ['wake', 'pull', 'aim', 'rest'].includes(g.boss.state)) add('boss', g.boss.state);
@@ -61,6 +67,11 @@ export function createWatcher(found = []) {
         if (zonesDone([...found, ...g.relics]) > zonesDone([...found, ...g.relics.slice(0, prev.relics)])) add('perk');
       }
 
+      // Cruzar la puerta: una nota por gema. Soltar antes solo suena si ya había alguna encendida.
+      const gems = gemsLit(g.doorHold), had = gemsLit(prev.doorHold);
+      if (gems > had) add('gem', gems - 1);
+      else if (had && !g.doorHold) add('doorCancel');
+
       // El golpe que para la ventaja no quita aire: suena a parada, no a daño.
       if (g.invulnerable > prev.invulnerable && g.invulnerable > 0) add(prev.shield && !g.shield ? 'block' : 'hurt');
 
@@ -70,13 +81,15 @@ export function createWatcher(found = []) {
       if (air >= LOW_AIR || g.over) alarm = Math.max(0, alarm - 1);
       else {
         const critical = air < CRITICAL_AIR;
-        const wait = Math.round((critical ? 0.8 : 1.8) / STEP);
-        alarm = Math.min(alarm, wait);
+        const wait = Math.round((critical ? 1.2 : 3) / STEP);
+        // Al entrar en crítico el primero no espera al ritmo nuevo: 0,8 s como mucho.
+        alarm = Math.min(alarm, critical && !wasCritical ? Math.round(0.8 / STEP) : wait);
         if (alarm-- <= 0) {
           add('alarm', critical);
           alarm = wait - 1;
         }
       }
+      wasCritical = air < CRITICAL_AIR;
       return events;
     },
   };
@@ -220,6 +233,7 @@ let tracks = []; // músicas y ambientes vivos, incluidos los que se están apag
 let jet = null;
 let jingle = null; // frase suelta (muerte o estampa del final) que se puede cortar
 let door = 0; // cercanía a la puerta, de 0 a 1
+let doorWait = 0; // hasta entonces suenan la victoria y la puerta que aparece: el efecto de cercanía espera
 
 export function setPref(name, on) {
   prefs[name] = on;
@@ -352,19 +366,21 @@ function noise(dest, at, { dur, vol, type = 'lowpass', from = 2000, to, q, attac
 
 const around = (value, spread = 0.12) => value * (1 + (Math.random() * 2 - 1) * spread);
 
-function dip(node, until) {
+function dip(node, until, level = 0.35) {
   const now = ac.currentTime;
   node.gain.cancelScheduledValues(now);
-  node.gain.setTargetAtTime(0.35, now, 0.03);
+  node.gain.setTargetAtTime(level, now, 0.03);
   node.gain.setTargetAtTime(1, until, 0.2);
 }
 
 let duckUntil = 0;
-function duck(seconds) {
-  // Un aviso corto no acorta la bajada de otro sonido más largo.
+let duckLevel = 1;
+function duck(seconds, level = 0.35) {
+  // Un aviso corto o suave no acorta ni levanta la bajada de otro sonido en curso.
+  duckLevel = ac.currentTime < duckUntil ? Math.min(duckLevel, level) : level;
   duckUntil = Math.max(duckUntil, ac.currentTime + seconds);
-  dip(nodes.duckMusic, duckUntil);
-  dip(nodes.duckAmbient, duckUntil);
+  dip(nodes.duckMusic, duckUntil, duckLevel);
+  dip(nodes.duckAmbient, duckUntil, duckLevel);
 }
 
 // Cada mineral tiene su nota (do mayor pentatónico y hacia arriba); los raros añaden más.
@@ -459,6 +475,25 @@ const EFFECTS = {
       tone(out, at + 0.5 + i * 0.1, { from: hz(midi(note)), dur: i === 5 ? 0.9 : 0.16, vol: 0.17, type: 'pulse25' });
     });
     duck(2);
+    doorWait = at + 2.2;
+  },
+  // La puerta aparece bajo la fanfarria, a los tiempos de su dibujo: la losa se descubre de 0,35 a 1,1 s
+  // y después queda la luz, en el re de la victoria, que se apaga cuando entra el Horizonte.
+  doorOpen(out, at) {
+    noise(out, at + 0.35, { dur: 0.75, vol: 0.12, type: 'bandpass', from: 260, to: 620, q: 1.5, attack: 0.25 });
+    tone(out, at + 1.1, { from: 95, to: 45, dur: 0.22, vol: 0.2, type: 'triangle' });
+    for (const note of ['D5', 'A5']) tone(out, at + 1.15, { from: hz(midi(note)), dur: 1.1, vol: 0.04, type: 'sine', attack: 0.4 });
+  },
+  // Cruzando: cada gema, una nota suave más arriba.
+  gem(out, at, i) {
+    const note = ['E5', 'G5', 'A5', 'B5', 'D6', 'E6', 'G6'][i];
+    tone(out, at, { from: hz(midi(note)), dur: 0.18, vol: 0.085 - i * 0.004, type: 'triangle', attack: 0.012 });
+    duck(0.25, 0.6);
+  },
+  // La luz se deshace: dos notas bajas que caen, sin golpe ni ruido.
+  doorCancel(out, at) {
+    tone(out, at, { from: hz(midi('B4')), dur: 0.08, vol: 0.06, type: 'sine', attack: 0.015 });
+    tone(out, at + 0.07, { from: hz(midi('E4')), dur: 0.14, vol: 0.06, type: 'sine', attack: 0.015 });
   },
   jump(out, at) {
     const bend = around(1, 0.08);
@@ -481,13 +516,14 @@ const EFFECTS = {
     tone(out, at, { from: around(130), to: 45, dur: 0.1, vol: 0.3 * force, type: 'triangle' });
     noise(out, at, { dur: 0.09, vol: 0.2 * force, from: around(500) });
   },
-  // Sirena aguda en tritono: nada más en el juego suena así.
+  // Dos notas suaves que caen en tritono: nada más en el juego suena así. Dura mientras falte aire,
+  // así que no chilla; al final la urgencia la dan el ritmo y un poco más de volumen.
   alarm(out, at, critical) {
-    const notes = critical ? ['B5', 'F5', 'B5', 'F5', 'B5', 'F5'] : ['B5', 'F5', 'B5', 'F5'];
-    const gap = critical ? 0.085 : 0.13;
-    notes.forEach((note, i) => tone(out, at + i * gap, { from: hz(midi(note)), dur: gap * 0.85, vol: 0.3 }));
-    duck(notes.length * gap + 0.2);
-    dip(nodes.duckJet, at + notes.length * gap);
+    const vol = critical ? 0.24 : 0.19;
+    tone(out, at, { from: hz(midi('B5')), dur: 0.13, vol, type: 'triangle', attack: 0.015 });
+    tone(out, at + 0.15, { from: hz(midi('F5')), dur: 0.22, vol, type: 'triangle', attack: 0.015 });
+    duck(0.45, 0.6);
+    dip(nodes.duckJet, at + 0.37);
   },
   button(out, at) {
     tone(out, at, { from: 660, dur: 0.05, vol: 0.12, type: 'pulse25' });
@@ -666,7 +702,7 @@ export function setScene(next) {
   if (current && ZONE_SCENES.includes(previous) && ZONE_SCENES.includes(next)) {
     const bar = current.step * 8;
     const at = current.origin + Math.ceil((now + 0.05 - current.origin) / bar) * bar;
-    stopTracks(at, bar);
+    stopTracks(at, bar, track => !track.door); // la puerta no depende de la zona: su efecto sigue
     startScene(next, at, bar);
   } else if (previous === 'dawn' && next === 'title') {
     // El amanecer se apaga del todo antes de que entre el tema de inicio: no se pisan.
@@ -686,7 +722,8 @@ export function setScene(next) {
   }
 }
 
-// Ante la puerta, el Infierno cede y crecen un pedal disonante (música) y un latido (efectos).
+// Cerca de la puerta, la zona se aparta un poco y crecen un pedal frío (música) y un latido (efectos).
+// El pedal es de mi y si, que casan con The Void y con el Horizonte.
 export function setDoor(near) {
   const level = Math.round(near * 40) / 40;
   if (level === door) return;
@@ -694,25 +731,25 @@ export function setDoor(near) {
   if (!ac) return;
   const now = ac.currentTime;
   if (!door) stopTracks(now, 1, track => track.door);
-  else if (!tracks.some(track => track.door && track.end === Infinity)) startDoor(now);
+  else if (!tracks.some(track => track.door && track.end === Infinity)) startDoor(Math.max(now, doorWait));
   for (const track of tracks) track.far.gain.setTargetAtTime(track.mix(door), now, 0.3);
 }
 
 function startDoor(at) {
   const pedal = makeTrack('door', nodes.duckMusic, at, 1, { step: 0.25, door: true, mix: near => near, events() {} });
   [
-    { wave: 'triangle', frequency: 65.4, vol: 0.12, sway: 0.25 },
-    { wave: 'triangle', frequency: 98, vol: 0.07, sway: 0.4 },
-    { wave: 'sine', frequency: 415.3, vol: 0.02, sway: 3 }, // un semitono sobre la quinta: no resuelve
-    { wave: 'sine', frequency: 392, vol: 0.02, sway: 0.2 },
+    { wave: 'triangle', frequency: 82.4, vol: 0.07, sway: 0.25 },
+    { wave: 'triangle', frequency: 123.5, vol: 0.04, sway: 0.4 },
+    { wave: 'sine', frequency: 659.3, vol: 0.008, sway: 0.2 }, // la luz: dos agudos que baten despacio
+    { wave: 'sine', frequency: 660.5, vol: 0.008, sway: 0.13 },
   ].forEach(bed => startBed(pedal, at, bed));
   let beat = at;
   const heart = makeTrack('door', nodes.duckAmbient, at, 0.6, {
     step: 0.25, door: true, mix: near => near,
     events(out, when) {
       if (when < beat) return;
-      beat = when + 1.7 - door; // cuanto más cerca, más deprisa
-      for (const [delay, vol] of [[0, 0.4], [0.2, 0.28]]) {
+      beat = when + 2.4 - door; // cuanto más cerca, más deprisa
+      for (const [delay, vol] of [[0, 0.26], [0.2, 0.18]]) {
         tone(out, when + delay, { from: 100, to: 40, dur: 0.18, vol, type: 'triangle' });
       }
     },
@@ -744,7 +781,7 @@ function startScene(name, at, fade) {
   const score = SCORES[name];
   const step = 30 / score.bpm;
   const music = makeTrack(name, nodes.duckMusic, at, fade, {
-    ...score, step, chords: score.chords.split(' '), mix: near => 1 - 0.9 * near,
+    ...score, step, chords: score.chords.split(' '), mix: near => 1 - 0.35 * near * near,
   });
   music.input = music.out;
   if (score.echo) {
@@ -759,7 +796,7 @@ function startScene(name, at, fade) {
   }
   tracks.push(music);
   if (AMBIENTS[name]) {
-    const ambient = makeTrack(name, nodes.duckAmbient, at, Math.max(fade, 0.6), { step: 0.25, mix: near => 1 - 0.8 * near });
+    const ambient = makeTrack(name, nodes.duckAmbient, at, Math.max(fade, 0.6), { step: 0.25, mix: near => 1 - 0.3 * near });
     AMBIENTS[name].beds.forEach(bed => startBed(ambient, at, bed));
     ambient.events = AMBIENTS[name].events;
     tracks.push(ambient);

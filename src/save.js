@@ -4,8 +4,16 @@ import { RELICS } from './lore.js';
 const KEY = 'pozo';
 const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 const stock = list => STOCK.map((_, i) => count(list?.[i]));
+const validDay = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
 // Índices de RELICS, sin repetidos ni basura.
 const relicList = list => RELICS.flatMap((_, i) => (Array.isArray(list) && list.includes(i) ? [i] : []));
+
+// Cada vuelta empieza con el equipo más alto y deja subirlo más.
+export const startLevel = round => 5 * round;
+export const levelCap = round => 15 + startLevel(round);
+// Los niveles que se pierden al cerrar la vuelta: los de regalo con que empezó no cuentan.
+export const lostLevels = ({ levels, round }) =>
+  Object.values(levels).reduce((total, level) => total + Math.max(0, level - startLevel(round)), 0);
 
 export function parseSave(raw) {
   let data;
@@ -24,9 +32,12 @@ export function parseSave(raw) {
     sealed, // puerta cerrada en esta vuelta
     open: data.open === true, // el Devorador ya cayó en esta vuelta
     slain: count(data.slain), // cuántas veces, contando todas las vueltas
-    lastDay: typeof data.lastDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.lastDay) ? data.lastDay : '',
+    lastDay: validDay(data.lastDay),
+    // Reto diario: el último día empezado, la marca de ese día y la mejor de siempre.
+    daily: { day: validDay(data.daily?.day), today: count(data.daily?.today), best: count(data.daily?.best) },
     last: { depth: count(data.last?.depth), minerals: stock(data.last?.minerals), relics: relicList(data.last?.relics) },
-    levels: Object.fromEntries(Object.keys(UPGRADES).map(id => [id, count(data.levels?.[id])])),
+    // Por encima del tope se conserva; por debajo del inicial de su vuelta, sube hasta él.
+    levels: Object.fromEntries(Object.keys(UPGRADES).map(id => [id, Math.max(count(data.levels?.[id]), startLevel(count(data.round)))])),
   };
 }
 
@@ -50,6 +61,32 @@ export function startRun(save, day, limited = true) {
   save.runs++;
   save.last = { depth: 0, minerals: stock(), relics: [] };
   return true;
+}
+
+// El reto diario va aparte: su intento y sus marcas no tocan nada más de la partida.
+export const dailySeed = day => seedFor(day) ^ 0x40000000; // nunca coincide con la de un descenso normal
+
+export const canPlayDaily = (save, day) => day > save.daily.day;
+
+export function startDaily(save, day, limited = true) {
+  if (limited && !canPlayDaily(save, day)) return false;
+  if (day !== save.daily.day) Object.assign(save.daily, { day, today: 0 });
+  return true;
+}
+
+// `day` es el día en que empezó: si ya hay un reto de otro día, solo puede mejorar la marca de siempre.
+export function recordDaily(save, day, depth) {
+  save.daily.best = Math.max(save.daily.best, depth);
+  if (day === save.daily.day) save.daily.today = Math.max(save.daily.today, depth);
+}
+
+// La marca de la tarjeta. `late` es el día de un reto que se acaba de terminar pasada la medianoche.
+// Con límite, un día guardado posterior a hoy (la fecha ha retrocedido) bloquea el botón: se enseña su marca.
+export function shownMark(save, today, { limited = true, late = '' } = {}) {
+  const { day, today: depth } = save.daily;
+  if (day === today) return { label: 'Reto de hoy', depth };
+  if (day && (day === late || (limited && day > today))) return { label: 'Último reto', depth };
+  return { label: 'Reto de hoy', depth: null };
 }
 
 // `round` es la vuelta en la que empezó el descenso: si ya se ha reiniciado, sus minerales no entran.
@@ -107,13 +144,13 @@ export function newRound(save, round) {
   save.round++;
   save.sealed = save.open = false;
   save.minerals = stock();
-  save.levels = parseSave(null).levels;
+  save.levels = parseSave(JSON.stringify({ round: save.round })).levels;
   return true;
 }
 
 export function buy(save, id) {
   const price = cost(id, save.levels[id]);
-  if (!affordable(save, price)) return false;
+  if (save.levels[id] >= levelCap(save.round) || !affordable(save, price)) return false;
   pay(save, price);
   save.levels[id]++;
   return true;
