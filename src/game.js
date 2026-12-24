@@ -197,6 +197,8 @@ export const DAILY_LEVEL = 10;
 // Los enemigos se mueven desde que se genera su piso: en el reto se genera con la misma antelación
 // en todas las pantallas, o cada una tendría un pozo distinto. Cubre pantallas muy altas.
 const DAILY_VIEW = 2000;
+// La simulación clasificada no depende de la altura visible de cada cliente.
+export const RANKED_VIEW = DAILY_VIEW;
 export function createDaily(seed) {
   const levels = Object.fromEntries(Object.keys(UPGRADES).map(id => [id, DAILY_LEVEL]));
   const g = createGame(seed, levels, [], { open: true });
@@ -507,4 +509,9 @@ export function step(g, input, viewHeight = 800) {
   g.enemies = g.enemies.filter(e => e.y > top);
   g.holes = g.holes.filter(h => h.y > top);
   for (const row of g.rows.keys()) if (row * TILE < top) g.rows.delete(row);
+}
+
+// La simulación clasificada usa siempre el mismo horizonte, sin depender del viewport del cliente.
+export function stepRanked(g, input) {
+  return step(g, input, RANKED_VIEW);
 }

@@ -27,4 +27,24 @@ Para repetir el descenso mientras desarrollas, borra la partida en la consola: `
 `npm test` ejecuta los tests (Node 22 o posterior). El flujo con los agentes `developer`, `designer`, `sound`, `reviewer` y `tester` está en [AGENTS.md](AGENTS.md).
 
 ## Publicar
-Es una web estática: sirve la carpeta tal cual, por ejemplo con GitHub Pages.
+
+Es una web estática: sirve la carpeta tal cual, por ejemplo con GitHub Pages. Las funciones online están apagadas hasta desplegar y configurar su API.
+
+### Cuenta, guardado en nube y leaderboard
+
+La cuenta usa una llave privada aleatoria, no correo. La llave da acceso a la partida: guárdala en un lugar privado; si la pierdes, no se puede recuperar. El cliente guarda la llave separada del progreso local, pero el almacenamiento del navegador no es un almacén seguro contra extensiones o malware. El guardado sincronizado es una copia **no clasificada**; los leaderboards solo aceptan replays verificados por el Worker.
+
+La API está en `worker/` y usa Cloudflare Workers + D1. Para configurarla:
+
+1. Crea una base D1 con Wrangler y copia el ID devuelto en `worker/wrangler.toml`:
+   `npx wrangler d1 create el-pozo`
+2. Aplica las migraciones, primero en local y luego en remoto:
+   `npx wrangler d1 migrations apply DB --local --config worker/wrangler.toml`
+   `npx wrangler d1 migrations apply DB --remote --config worker/wrangler.toml`
+3. Configura `ALLOWED_ORIGINS` con el origen exacto del sitio (sin ruta; por ejemplo `https://esalmeronrv.github.io`) en `worker/wrangler.toml`. Define además el secreto `IP_HASH_SECRET` con al menos 32 bytes mediante `npx wrangler secret put IP_HASH_SECRET --config worker/wrangler.toml`; créalo en un gestor de secretos o localmente y no lo subas al repositorio.
+4. Despliega con `npx wrangler deploy --config worker/wrangler.toml`. Copia el origen `workers.dev` que indique Wrangler en `src/cloud-config.js` como `API_URL` y vuelve a publicar el sitio estático.
+5. Mantén `RANKED_ENABLED = "false"` hasta medir el coste CPU de la verificación de replay en el plan de Cloudflare que vayas a usar. Al habilitarlo, cambia el valor a `"true"` y vuelve a desplegar.
+
+El leaderboard está apagado por defecto: la simulación local de un replay de 18.000 pasos rondó 45 ms en el entorno de desarrollo, lo que no predice el CPU de Workers ni confirma que el plan gratuito sea suficiente. No actives la clasificación para premios sin verificarlo en un Worker desplegado. Consulta [worker/README.md](worker/README.md) para el contrato, las migraciones y límites.
+
+La tabla diaria y la de campaña usan UTC y permiten un intento por cuenta y día. Las partidas que ya existían pueden conservarse/sincronizarse como legado, pero no se clasifican; la campaña online autoritativa empieza desde cero para cada cuenta y nunca importa mejoras del guardado del navegador. Si dos copias locales/nube difieren, el menú pide elegir y descarga una copia local antes de restaurar la remota.

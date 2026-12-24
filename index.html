@@ -29,6 +29,30 @@
   #touch-controls button:focus-visible { outline: 4px solid var(--yellow); outline-offset: 2px; }
   #sound { position: absolute; top: 0; left: 0; right: 0; height: 48px; display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 0 8px; }
   #sound button { width: 44px; min-height: 40px; height: 40px; padding: 0; display: grid; place-items: center; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  #recovery-notice { position: absolute; left: 8px; right: 112px; top: 4px; height: 40px; display: flex; align-items: center; margin: 0; color: var(--yellow); font-size: 14px; line-height: 16px; pointer-events: none; }
+  #recovery-notice:empty { display: none; }
+  #online { display: grid; gap: 8px; margin: 18px 2px 0; padding: 8px; background: var(--void); border: 2px solid var(--teal); box-shadow: 0 0 0 2px var(--void), 0 0 0 4px var(--tealDark); text-align: left; }
+  #online h2 { margin: 0; color: var(--mint); font-size: 20px; line-height: 24px; font-weight: 400; }
+  #online p { margin: 0; }
+  #online input, #online textarea { width: 100%; min-width: 0; min-height: 44px; padding: 6px 8px; border: 2px solid var(--edge); border-radius: 0; background: var(--night); color: var(--white); font: inherit; }
+  #online input:focus-visible, #online textarea:focus-visible { outline: 4px solid var(--yellow); outline-offset: 2px; }
+  #online .account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  #online .account-actions button, #online .account-actions a { flex: 1 1 120px; width: auto; min-width: 0; min-height: 44px; display: grid; place-items: center; padding: 6px 8px; border: 2px solid var(--edge); background: var(--night); box-shadow: inset 0 2px 0 var(--panel), inset 0 -4px 0 var(--void); color: var(--white); font: inherit; text-align: center; text-decoration: none; cursor: pointer; }
+  #online .account-actions button:focus-visible, #online .account-actions a:focus-visible { outline: 4px solid var(--yellow); outline-offset: 2px; }
+  #online [hidden] { display: none !important; }
+  #online #online-status { min-height: 40px; padding: 8px; border: 2px solid var(--edge); background: var(--night); color: var(--white); }
+  #online #account-key-help { color: var(--muted); }
+  #cloud-conflict { display: grid; gap: 8px; padding: 8px; border: 2px solid var(--lava2); background: var(--night); }
+  #cloud-conflict h3 { margin: 0; color: var(--yellow); font-size: 16px; font-weight: 400; }
+  #cloud-conflict time { display: block; color: var(--white); }
+  #leaderboard-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #leaderboard-mode button { min-height: 44px; padding: 4px; font: inherit; }
+  #leaderboard-mode button[aria-pressed="true"] { border-color: var(--mint); background: var(--tealDark); color: var(--white); }
+  #leaderboard-day { color: var(--muted); }
+  #leaderboard table { width: 100%; border-collapse: collapse; text-align: left; }
+  #leaderboard th, #leaderboard td { padding: 4px; border: 2px solid var(--edge); overflow-wrap: anywhere; }
+  #leaderboard th { color: var(--mint); font-weight: 400; }
+  #leaderboard tbody tr.empty { color: var(--muted); }
   #sound svg { width: 24px; height: 24px; fill: var(--yellow); shape-rendering: crispEdges; }
   #sound .off { fill: var(--red); display: none; }
   #sound [aria-pressed="false"] svg { fill: var(--dim); }
@@ -241,6 +265,7 @@
   <!-- Fuera del menú para que se anuncie también durante el descenso y al volver. -->
   <div id="live" class="sr" role="status"></div>
   <div id="sound" role="group" aria-label="Sonido">
+    <p id="recovery-notice" role="status" aria-live="polite" aria-atomic="true"></p>
     <button type="button" data-pref="music" aria-label="Música" title="Música">
       <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 1h7v8H8V7h2V4H5v7H2V9h2z"/><path class="off" d="M0 0h2v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v2h-2v-1H9v-1H8V9H7V8H6V7H5V6H4V5H3V4H2V3H1V2H0z"/></svg>
     </button>
@@ -267,7 +292,7 @@
       <button type="button" id="challenge"><img alt=""><span></span></button>
       <!-- Los .sr completan la frase que se anuncia al volver del reto. -->
       <p id="daily-marks"><span>Reto de hoy<span class="sr">: </span><b></b><span class="sr">. </span></span><span>Mejor reto<span class="sr">: </span><b></b><span class="sr">.</span></span></p>
-      <p>Todos juegan el mismo pozo con el mismo equipo. Solo cuenta la profundidad.</p>
+      <p>Todos juegan el mismo pozo con el mismo equipo. Solo cuenta la profundidad. Este reto es local y no aparece en la clasificación online.</p>
     </section>
     <div id="rounds" hidden><canvas width="56" height="36" aria-hidden="true"></canvas><p></p></div>
     <section id="goal" tabindex="-1" aria-label="El sello" hidden>
@@ -284,6 +309,66 @@
     <div id="shop"></div>
     <details id="journal"><summary>Diario</summary><ul id="perks" aria-label="Ventajas"></ul><ol></ol></details>
     <p id="help">Muévete con ◀ ▶ y mantén ▲ para el jetpack, que gasta aire: con el teclado o tocando esas zonas de la pantalla. Quédate sobre una veta o una reliquia para picarla. A los enemigos solo se les vence cayendo encima.</p>
+    <section id="online" aria-labelledby="online-title">
+      <h2 id="online-title">Cuenta y pozo online</h2>
+      <p>La campaña online y la partida local tienen progresos separados. Guarda tu llave privada: no la compartas; si la pierdes, no se puede recuperar.</p>
+      <p id="online-status" role="status" aria-live="polite" aria-atomic="true">Desconectado. El juego local funciona sin conexión.</p>
+      <section id="account-recovery" hidden>
+        <h3>Llaves pendientes de guardar</h3>
+        <p>Estas llaves no se han asociado a la sesión actual. Cópialas y guárdalas en privado antes de cerrar o recargar esta página; no se pueden recuperar después.</p>
+        <label for="account-recovery-keys">Cuentas y llaves privadas</label>
+        <textarea id="account-recovery-keys" readonly spellcheck="false" rows="4"></textarea>
+        <div id="account-rotation-confirmation" hidden>
+          <p>Guarda las dos llaves antes de continuar. La anterior puede dejar de funcionar inmediatamente.</p>
+          <button type="button" id="account-rotation-proceed">He guardado ambas; cambiar llave</button>
+          <button type="button" id="account-rotation-cancel">Cancelar cambio de llave</button>
+        </div>
+        <button type="button" id="account-recovery-saved">Ya he guardado estas llaves</button>
+      </section>
+      <label for="account-alias">Nombre público de la cuenta</label>
+      <input id="account-alias" type="text" autocomplete="nickname" maxlength="24" placeholder="Nombre público (opcional al crear)">
+      <div class="account-actions" role="group" aria-label="Crear, enlazar o actualizar la cuenta">
+        <button type="button" id="account-create">Crear cuenta</button>
+        <button type="button" id="account-link">Enlazar cuenta</button>
+        <button type="button" id="account-alias-save" hidden>Guardar nombre</button>
+      </div>
+      <label for="account-key">Llave privada de la cuenta</label>
+      <input id="account-key" type="text" autocomplete="off" spellcheck="false" placeholder="Pega aquí tu llave privada">
+      <p id="account-key-help">Para enlazar una cuenta, pega su llave. Al crear una, podrás copiar o descargar la nueva llave.</p>
+      <div class="account-actions" role="group" aria-label="Gestionar la llave y sincronizar la partida">
+        <button type="button" id="account-copy" hidden>Copiar llave</button>
+        <button type="button" id="account-download" hidden>Descargar llave</button>
+        <button type="button" id="account-rotate" hidden>Cambiar llave</button>
+        <button type="button" id="account-sync" hidden>Comparar guardado local y nube</button>
+        <button type="button" id="account-disconnect" hidden>Desconectar en este navegador</button>
+      </div>
+      <section id="cloud-conflict" role="group" aria-labelledby="cloud-conflict-title" hidden>
+        <h3 id="cloud-conflict-title">Guardado local y remoto distintos</h3>
+        <p>Elige qué copia conservar. Al aplicar la copia de la nube se descargará primero una copia local. Ninguna de estas copias cuenta para la clasificación.</p>
+        <p>Local: <time id="cloud-local-date"></time></p>
+        <p>Nube: <time id="cloud-remote-date"></time></p>
+        <div class="account-actions" role="group" aria-label="Elegir qué guardado conservar">
+          <button type="button" id="cloud-use-local">Conservar la copia local</button>
+          <button type="button" id="cloud-use-remote">Aplicar la copia remota</button>
+        </div>
+      </section>
+    </section>
+    <section id="leaderboard" aria-labelledby="leaderboard-title">
+      <h2 id="leaderboard-title">Clasificación verificada</h2>
+      <div id="leaderboard-mode" role="group" aria-label="Tipo de clasificación">
+        <button type="button" data-mode="daily" aria-pressed="true">Reto diario</button>
+        <button type="button" data-mode="campaign" aria-pressed="false">Campaña</button>
+      </div>
+      <p id="leaderboard-day">Día UTC: —</p>
+      <p>El reto diario local no envía resultados a esta tabla.</p>
+      <table>
+        <thead><tr><th scope="col">Nombre público</th><th scope="col">Profundidad</th></tr></thead>
+        <tbody id="leaderboard-list"><tr class="empty"><td colspan="2">Todavía no hay resultados cargados.</td></tr></tbody>
+      </table>
+      <p id="leaderboard-status" role="status" aria-live="polite">Clasificación aún no cargada.</p>
+      <button type="button" id="leaderboard-refresh">Actualizar clasificación</button>
+      <p>Las partidas antiguas o guardados locales no se clasifican; solo cuentan resultados verificados por el servidor.</p>
+    </section>
   </section>
   <button type="button" id="ending" hidden><canvas width="140" height="120" aria-hidden="true"></canvas><span></span><small>Toca o pulsa una tecla</small></button>
   <dialog id="again" aria-label="Empezar otra vuelta">

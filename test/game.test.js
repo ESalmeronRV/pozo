@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, step, oxygenDrain, cost, MINERALS, UPGRADES, TILE, WIDTH, HALF_H, ENEMY_R, COLS, ZONES, VOID } from '../src/game.js';
-import { parseSave, startRun, recordRun, buy, dayKey, nextRunAt, load, update } from '../src/save.js';
+import { parseSave, startRun, recordRun, buy, dayKey, nextRunAt, load, update, snapshot } from '../src/save.js';
 
 const levels = parseSave(null).levels;
 const idle = {};
@@ -305,6 +305,24 @@ test('si falla el guardado manda la memoria, hasta que otra pestaña guarda', ()
   stored = '{"minerals":[50]}'; // otra pestaña
   mine();
   assert.equal(load().minerals[0], 51);
+});
+
+test('snapshot expone la partida en memoria como existente aunque no pueda persistirse', () => {
+  const previous = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: () => null,
+    setItem() { throw new Error('lleno'); },
+  };
+  try {
+    update(save => recordRun(save, [1], [1], 10));
+    const copy = snapshot();
+    assert.equal(copy.exists, true);
+    assert.equal(copy.persistent, false);
+    assert.ok(copy.save.minerals[0] >= 1);
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previous;
+  }
 });
 
 function inTheVoid(tile = { ore: false }) {

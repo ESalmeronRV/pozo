@@ -1,9 +1,11 @@
-import { createGame, createDaily, step, STEP, DOOR, PERKS, activePerks, statBonus, doorNear, bossAwake, roundYield, UPGRADES, GIFTS, STOCK, WILD, VOID, HORIZON, cost } from './game.js';
+import { createGame, createDaily, step, stepRanked, STEP, DOOR, PERKS, activePerks, statBonus, doorNear, bossAwake, roundYield, UPGRADES, GIFTS, STOCK, WILD, VOID, HORIZON, cost } from './game.js';
 import {
-  load, update, storageOk, dayKey, seedFor, canPlay, nextRunAt, startRun, recordRun, buy, levelCap, startLevel, lostLevels,
+  load, update, storageOk, dayKey, seedFor, canPlay, nextRunAt, startRun, recordRun, buy, levelCap, startLevel, lostLevels, parseSave, snapshot,
   forgeSeal, newRound, giftOffer, completedRounds, helmetMarks, priceParts, affordable, SEAL_PRICE,
-  dailySeed, canPlayDaily, startDaily, recordDaily, shownMark,
+  dailySeed, canPlayDaily, canStartDaily, rankedReplayPending, startDaily, recordDaily, shownMark, campaignStartPolicy, campaignRunUsed, mergeCampaignRunStatus, utcDayKey,
 } from './save.js';
+import { API_URL } from './cloud-config.js';
+import { CloudClient, CloudError, CREDENTIAL_KEY, MAX_REPLAY_FRAMES } from './cloud.js';
 import { RELICS, ENDING, NEW_ROUND } from './lore.js';
 import {
   PALETTE, MENU_LAYERS, ORE_ICONS, UPGRADE_ICONS, RELIC_ICONS, RELIC_SHADOWS, ZONE_NAMES, ICON_CHALLENGE, ICON_WAIT, ICON_CAP,
@@ -38,6 +40,7 @@ $('#lift img').src = giftUrls.lift;
 initAudio();
 
 let game = null;
+let runGeneration = 0; // invalida respuestas de inicio anteriores a otra partida
 let watcher = null; // compara la partida antes y después de cada paso para saber qué suena
 let viewHeight = 640;
 let lastTime = 0;
@@ -49,6 +52,64 @@ let ending = null; // { line, at } mientras se cuenta el final
 let lateDay = ''; // día del reto acabado pasada la medianoche: su marca sigue a la vista
 let held = false; // tras morir, las teclas que siguen pulsadas solo repiten: no cuentan
 const taps = new Set(); // punteros que bajaron ya durante la secuencia
+let rankedRun = null; // replay local de una partida online; nunca se envía dentro del bucle de pasos
+
+let credentialStorage = null;
+let credentialStorageError = null;
+try { credentialStorage = localStorage; } catch (error) { credentialStorageError = error; }
+const cloud = new CloudClient({ storage: credentialStorage });
+let cloudConflict = null;
+let cloudResolving = false;
+let cloudAccount = null;
+let cloudAccountToken = null; // credencial cuya identidad se ha confirmado para cloudAccount
+let volatileCloudToken = false;
+let volatilePreviousToken = null;
+let cloudSession = 0;
+let accountOperation = 0;
+let campaignRestore = 0;
+let revealedKey = '';
+let cloudCampaign = null;
+let cloudCampaignMode = false;
+let cloudCampaignPending = false;
+let campaignRunStatus = null;
+let campaignStatusCheckedDay = '';
+let campaignStatusRetry = null;
+
+function currentCloudSession(session, token) {
+  if (!token || session !== cloudSession || token !== cloudAccountToken) return false;
+  try {
+    const stored = cloud.credentials.get();
+    return stored === token || (volatileCloudToken && (stored === null || stored === volatilePreviousToken));
+  } catch { return volatileCloudToken; }
+}
+
+const setOnlineStatus = message => {
+  setOnlineStatus.revision = (setOnlineStatus.revision ?? 0) + 1;
+  const node = $('#online-status');
+  if (node) node.textContent = message;
+};
+const errorText = error => {
+  const code = error instanceof CloudError ? error.code : 'error_inesperado';
+  if (code === 'url_not_configured' || code === 'invalid_api_url' || code === 'insecure_api_url') return 'El servicio online no está disponible.';
+  if (code === 'credential_missing') return 'Enlaza una cuenta para usar la nube.';
+  if (code === 'require_account') return 'Para descender online, crea una cuenta o enlaza tu llave. No se ha iniciado ningún descenso.';
+  if (code === 'credential_storage_unavailable') return 'No se pudo acceder a la llave guardada en este navegador.';
+  if (code === 'credential_lock_unavailable') return 'Este navegador no permite coordinar la llave entre pestañas; la partida local sigue disponible.';
+  if (code === 'local_storage_unavailable') return 'No se pudo leer o guardar la partida local.';
+  if (code === 'network_error') return 'No se pudo conectar. Comprueba tu conexión e inténtalo de nuevo.';
+  if (code === 'revision_conflict') return 'La copia de la nube cambió. Vuelve a comparar antes de elegir.';
+  if (code === 'state_revision_conflict') return 'Cambió la progresión clasificada en el servidor. Se actualizará antes de otra acción.';
+  if (code === 'action_rejected') return 'El servidor rechazó la acción: revisa los minerales, reliquias o requisitos.';
+  if (code === 'ranked_disabled') return 'La clasificación no está disponible por ahora.';
+  if (code === 'credential_rotated') return 'La llave cambió en otra sesión. Enlaza la llave nueva.';
+  if (error?.status === 401) return 'No se pudo acceder a la cuenta. Revisa la llave privada y vuelve a enlazarla.';
+  if (code === 'invalid_api_key') return 'Revisa la llave privada e inténtalo de nuevo.';
+  if (code === 'invalid_alias') return 'Revisa el nombre público e inténtalo de nuevo.';
+  if (code === 'clipboard_unavailable') return 'El navegador no permite copiarla. Prueba a descargarla.';
+  return 'No se pudo completar la operación. Inténtalo de nuevo.';
+};
+const showOnlineError = error => setOnlineStatus(errorText(error));
+const campaignAttemptMessage = 'Ya usaste el descenso de campaña de hoy. Podrás volver a jugar cuando cambie el día.';
 
 const KEYS = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'jet', KeyW: 'jet', Space: 'jet' };
 const ZONES = ['left', 'right', 'jet'];
@@ -262,9 +323,18 @@ function frame(time) {
   const awake = bossAwake(game), down = game.bossDown;
   const breath = game.breath;
   const input = readInput();
+  const mask = Number(Boolean(input.left)) | (Number(Boolean(input.right)) << 1) | (Number(Boolean(input.jet)) << 2);
+  const activeRankedRun = game.daily ? null : rankedRun;
   for (; pending >= STEP && !game.over; pending -= STEP) {
     watcher.before(game);
-    step(game, input, viewHeight);
+    if (activeRankedRun) {
+      if (activeRankedRun.eligible && activeRankedRun.replay.length < activeRankedRun.maxFrames) activeRankedRun.replay += mask;
+      else if (activeRankedRun.eligible) {
+        activeRankedRun.eligible = false;
+        setOnlineStatus('Esta partida ha durado demasiado para comprobar el resultado. Puedes seguir jugando, pero no aparecerá en la clasificación.');
+      }
+      stepRanked(game, input);
+    } else step(game, input, viewHeight);
     for (const { name, arg } of watcher.after(game)) sfx(name, arg);
   }
   setScene(sceneOf(game));
@@ -278,11 +348,14 @@ function frame(time) {
   if (!down && game.bossDown) live.textContent = `Devorador vencido. El Horizonte se abre.${game.seal ? ' Al otro lado, la puerta: quédate quieto en ella para cruzarla.' : ''}`;
   if (breath && !game.breath) live.textContent = 'Segundo aliento: recuperas aire.';
   let sealed = false;
-  if (game.daily) { // solo cuenta la profundidad
-    if (game.depth !== depth) update(save => recordDaily(save, game.day, game.depth));
-  } else if (gained.some(Boolean) || relics.length || game.depth !== depth || game.over) {
-    sealed = update(save => recordRun(save, gained, game.minerals, game.depth, game.relics, { round: game.round, won: game.won, slain: Boolean(game.bossDown) }));
+  if (!activeRankedRun) {
+    if (game.daily) { // solo cuenta la profundidad
+      if (game.depth !== depth) update(save => recordDaily(save, game.day, game.depth));
+    } else if (gained.some(Boolean) || relics.length || game.depth !== depth || game.over) {
+      sealed = update(save => recordRun(save, gained, game.minerals, game.depth, game.relics, { round: game.round, won: game.won, slain: Boolean(game.bossDown) }));
+    }
   }
+  if (game.over && activeRankedRun && !activeRankedRun.submitted) void finishRankedRun(activeRankedRun);
   // No es una muerte: ya está guardado. Si otra pestaña ya había sellado o reiniciado, no hay final que contar.
   if (game.won) {
     if (sealed) return startEnding();
@@ -339,6 +412,7 @@ function returnToMenu(result = '#summary') {
   menu.inert = true;
   menu.classList.add('arrive');
   showMenu();
+  if (rankedRun && !rankedRun.submitted && !rankedRun.awaitingCredential) void finishRankedRun(rankedRun);
   menu.scrollTop = 0;
   if (result === '#daily-marks') $('#daily').scrollIntoView({ block: 'center' }); // la marca, a la vista
   live.textContent = $(result).textContent;
@@ -401,6 +475,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function start() {
+  if (cloudCampaignPending || game || rankedRun || onlineStartPending) return;
   const day = dayKey(new Date());
   if (!update(save => startRun(save, day, DAILY_LIMIT))) return showMenu();
   const save = load();
@@ -414,6 +489,10 @@ function start() {
 // Sin raya en el casco: el reto no es un descenso de la partida.
 function startChallenge() {
   const day = dayKey(new Date());
+  if (!canStartDaily(load(), day, {
+    limited: DAILY_LIMIT, gameActive: Boolean(game), onlineStartPending, rankedRun: Boolean(rankedRun),
+    rankedRunPending: rankedReplayPending(rankedRun),
+  })) return;
   if (!update(save => startDaily(save, day, DAILY_LIMIT))) return showMenu();
   marking = null;
   game = createDaily(dailySeed(day));
@@ -423,6 +502,7 @@ function startChallenge() {
 }
 
 function enter(message) {
+  runGeneration++;
   sfx('button');
   setScene(sceneOf(game)); // con el montacargas, directa a su zona
   menu.hidden = true;
@@ -433,6 +513,203 @@ function enter(message) {
   pending = 0;
   lastTime = performance.now();
   raf = requestAnimationFrame(frame);
+}
+
+function downloadText(filename, text, type = 'application/json') {
+  const blob = new Blob([text], { type });
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
+async function finishRankedRun(run) {
+  if (run.submitted || run.awaitingCredential) return;
+  const session = cloudSession, token = cloudAccountToken;
+  if (run.session !== session || run.accountId !== cloudAccount?.id || !currentCloudSession(session, token)) {
+    run.awaitingCredential = true;
+    setOnlineStatus('El resultado queda pendiente hasta confirmar la cuenta del descenso.');
+    if (rankedRun === run && !game) refreshStart(load());
+    return;
+  }
+  run.submitted = true;
+  if (!run.eligible) {
+    setOnlineStatus('No se pudo verificar el descenso porque duró demasiado. El resultado no se ha guardado en la campaña.');
+    rankedRun = null;
+    return;
+  }
+  setOnlineStatus('Partida terminada. Comprobando el resultado…');
+  let finished = false;
+  try {
+    if (run.deferredError) {
+      const error = run.deferredError;
+      delete run.deferredError;
+      throw error;
+    }
+    const result = run.confirmedResult ?? await cloud.submitReplay(run.runId, run.replay, token);
+    if (result.classification !== 'server-replayed' || result.mode !== run.mode || result.day !== run.day) {
+      throw new CloudError('invalid_response');
+    }
+    run.confirmedResult = result;
+    if (!currentCloudSession(session, token)) return;
+    // El servidor es la única fuente de depth clasificado o badge online.
+    setOnlineStatus(`Descenso verificado: ${result.outcome.depth} m.`);
+    if (run.mode === 'campaign') {
+      try {
+        const campaign = await cloud.getCampaignState(token);
+        if (!currentCloudSession(session, token)) return;
+        cloudCampaign = campaign;
+        cloudCampaignMode = true;
+        if (!game) showMenu();
+      } catch (stateError) {
+        if (!currentCloudSession(session, token)) return;
+        setOnlineStatus(`Descenso verificado (${result.outcome.depth} m), pero no se pudo actualizar la progresión: ${errorText(stateError)}`);
+      }
+    }
+    await refreshLeaderboard();
+    finished = true;
+  } catch (error) {
+    if (!currentCloudSession(session, token)) return;
+    if (error.status === 401) {
+      run.awaitingCredential = true;
+      run.submitted = false;
+      setOnlineStatus('El resultado queda pendiente hasta confirmar de nuevo la cuenta del descenso.');
+      return;
+    }
+    if (game?.daily) {
+      run.deferredError = error;
+      return;
+    }
+    finished = true;
+    setOnlineStatus(`No se pudo confirmar el resultado del descenso: ${errorText(error)} Consulta la campaña online antes de volver a jugar.`);
+    try {
+      if (confirm('No se pudo verificar esta partida. ¿Descargar los datos para poder revisar el problema?')) {
+        downloadText(`pozo-replay-${run.day}.json`, JSON.stringify({
+          mode: run.mode, day: run.day, runId: run.runId, replay: run.replay,
+        }));
+        setOnlineStatus('Registro descargado. Consulta la campaña online para comprobar el resultado.');
+      }
+    } catch (downloadError) {
+      setOnlineStatus(`No se pudo descargar el registro: ${errorText(downloadError)}`);
+    }
+  } finally {
+    if (rankedRun === run) {
+      if (finished) rankedRun = null;
+      else {
+        run.submitted = false;
+        const confirmed = run.session === cloudSession && run.accountId === cloudAccount?.id
+          && currentCloudSession(cloudSession, cloudAccountToken);
+        if (!confirmed) run.awaitingCredential = true;
+        if (run.awaitingCredential && !game) refreshStart(load());
+        if (!run.awaitingCredential && confirmed && (!game || (game.over && !game.daily))) {
+          void finishRankedRun(run);
+        }
+      }
+    }
+  }
+}
+
+let onlineStartPending = false;
+async function startOnline() {
+  const mode = 'campaign';
+  if (onlineStartPending || cloudCampaignPending || game || rankedRun) return;
+  if (mode === 'campaign' && campaignRunUsed(campaignRunStatus)) {
+    setOnlineStatus(campaignAttemptMessage);
+    return;
+  }
+  if (!API_URL) {
+    start();
+    return;
+  }
+  runGeneration++; // invalida sondeos anteriores, incluso si este inicio termina fallando
+  const session = cloudSession;
+  const token = cloudAccountToken;
+  if (!currentCloudSession(session, token)) return;
+  onlineStartPending = true;
+  try {
+    if (mode === 'campaign') {
+      const campaign = await cloud.getCampaignState(token);
+      if (!currentCloudSession(session, token)) return;
+      cloudCampaign = campaign;
+    }
+
+    // El ticket se consume en el Worker antes de crear o avanzar la simulación.
+    if (!currentCloudSession(session, token)) return;
+    const run = await cloud.startRun(mode, token);
+    if (!currentCloudSession(session, token)) return;
+    if (run.day !== utcDayKey()) {
+      setOnlineStatus(`El intento de campaña del ${run.day} UTC se consumió, pero cambió el día antes de empezar. No se inició la partida.`);
+      return;
+    }
+    if (mode === 'campaign') {
+      campaignRunStatus = { mode, day: run.day, used: true };
+      campaignStatusCheckedDay = run.day;
+      setOnlineStatus(campaignAttemptMessage);
+      refreshStart(load());
+    }
+    const config = run.config;
+    if (!Object.keys(UPGRADES).every(id => Number.isSafeInteger(config.levels[id]) && config.levels[id] >= 0)
+      || !Array.isArray(config.relics) || !Array.isArray(config.gifts)) {
+      throw new CloudError('invalid_response');
+    }
+    const serverSave = parseSave(JSON.stringify({
+      levels: config.levels, relics: config.relics, round: config.round,
+      seal: config.seal, open: config.open, gifts: config.gifts, lift: config.lift,
+    }));
+    if (serverSave.round !== config.round || serverSave.seal !== config.seal || serverSave.open !== config.open
+      || serverSave.lift !== config.lift || serverSave.relics.length !== config.relics.length
+      || serverSave.gifts.length !== config.gifts.length
+      || Object.keys(UPGRADES).some(id => serverSave.levels[id] !== config.levels[id])) {
+      throw new CloudError('invalid_response');
+    }
+    game = createGame(config.seed, serverSave.levels, serverSave.relics, {
+      round: serverSave.round, seal: serverSave.seal, open: serverSave.open,
+      gifts: serverSave.gifts, lift: serverSave.lift,
+    });
+    cloudCampaignMode = true;
+    watcher = createWatcher(serverSave.relics);
+    rankedRun = {
+      runId: run.runId,
+      session,
+      accountId: cloudAccount.id,
+      mode,
+      day: run.day,
+      replay: '',
+      maxFrames: Math.min(MAX_REPLAY_FRAMES, run.replay.maxFrames),
+      eligible: true,
+      submitted: false,
+    };
+    marking = null;
+    enter('Descenso en marcha. El resultado se comprobará al terminar.');
+    setOnlineStatus('Partida online iniciada. El resultado contará si se verifica el descenso.');
+  } catch (error) {
+    if (!currentCloudSession(session, token)) return;
+    game = null;
+    rankedRun = null;
+    if (mode === 'campaign' && error.code === 'daily_attempt_used' && error.status === 409) {
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(error.details?.day) ? error.details.day : utcDayKey();
+      campaignRunStatus = { mode, day, used: true };
+      campaignStatusCheckedDay = day;
+      setOnlineStatus(campaignAttemptMessage);
+      refreshStart(load());
+      return;
+    }
+    const policy = campaignStartPolicy({
+      apiConfigured: Boolean(API_URL), linkedAccount: Boolean(cloudAccount), error,
+    });
+    if (mode === 'campaign' && policy === 'local') {
+      cloudCampaignMode = false;
+      setOnlineStatus('No se pudo conectar; el descenso se jugará y guardará localmente.');
+      onlineStartPending = false;
+      start();
+    } else showOnlineError(error);
+  } finally {
+    if (session === cloudSession) onlineStartPending = false;
+  }
 }
 
 const oreUrls = ORE_ICONS.map(icon => icon.toDataURL());
@@ -469,7 +746,11 @@ const shopButtons = Object.keys(UPGRADES).map(id => {
   const button = document.createElement('button');
   button.innerHTML = '<span class="slot"><img class="icon" alt=""></span><span class="what"><b></b><small></small></span><span class="price"></span>';
   button.querySelector('.icon').src = UPGRADE_ICONS[id].toDataURL();
-  button.onclick = () => {
+  button.onclick = async () => {
+    if (cloudCampaignMode) {
+      if (await campaignAction('buy', { id })) sfx('buy');
+      return;
+    }
     if (update(save => buy(save, id))) sfx('buy');
     showMenu();
   };
@@ -521,14 +802,27 @@ const waitUntil = (date, now) => {
 function refreshStart(save) {
   const now = new Date();
   const today = dayKey(now);
-  const ready = !DAILY_LIMIT || canPlay(save, today);
+  const localSave = load();
+  const campaignUsedToday = Boolean(API_URL && cloudAccount && campaignRunUsed(campaignRunStatus, utcDayKey(now)));
+  const ready = API_URL
+    ? !onlineStartPending && !rankedRun && !cloudCampaignPending && !campaignUsedToday
+    : !cloudCampaignPending && (!DAILY_LIMIT || canPlay(localSave, today));
   $('#start').disabled = !ready;
-  $('#start').textContent = ready ? 'Descender' : `Próximo descenso en ${waitUntil(nextRunAt(save), now)}`;
+  $('#start').textContent = cloudCampaignPending
+    ? 'Cargando progresión clasificada'
+    : campaignUsedToday
+      ? 'Descenso de campaña usado hoy (UTC)'
+    : cloudCampaignMode
+      ? ready ? 'Campaña clasificada' : 'Partida online ocupada'
+    : ready ? 'Descender' : `Próximo descenso en ${waitUntil(nextRunAt(localSave), now)}`;
 
-  const { day, best } = save.daily;
-  const { label, depth } = shownMark(save, today, { limited: DAILY_LIMIT, late: lateDay });
-  const open = !DAILY_LIMIT || canPlayDaily(save, today);
-  $('#challenge').disabled = !open;
+  const { day, best } = localSave.daily;
+  const { label, depth } = shownMark(localSave, today, { limited: DAILY_LIMIT, late: lateDay });
+  const open = !DAILY_LIMIT || canPlayDaily(localSave, today);
+  $('#challenge').disabled = !canStartDaily(localSave, today, {
+    limited: DAILY_LIMIT, gameActive: Boolean(game), onlineStartPending, rankedRun: Boolean(rankedRun),
+    rankedRunPending: rankedReplayPending(rankedRun),
+  });
   $('#challenge span').textContent = open ? 'Reto diario' : `Próximo reto en ${waitUntil(nextRunAt({ lastDay: day }), now)}`;
   const icon = challengeIcons[open ? 0 : 1];
   if ($('#challenge img').src !== icon) $('#challenge img').src = icon;
@@ -605,7 +899,59 @@ function goalDone(sound, message, arg) {
   live.textContent = message;
 }
 
-$('#forge').onclick = () => {
+function activeMenuSave() {
+  return cloudCampaignMode && cloudCampaign ? cloudCampaign.state : load();
+}
+
+async function campaignAction(action, params = {}) {
+  if (!cloudAccount || !API_URL) {
+    setOnlineStatus('Conecta una cuenta para modificar la campaña online.');
+    return false;
+  }
+  if (rankedRun || onlineStartPending) {
+    setOnlineStatus('Espera a que termine la verificación antes de cambiar la campaña online.');
+    return false;
+  }
+  const session = cloudSession, token = cloudAccountToken;
+  if (!currentCloudSession(session, token)) return false;
+  try {
+    if (!cloudCampaign) {
+      const campaign = await cloud.getCampaignState(token);
+      if (!currentCloudSession(session, token)) return false;
+      cloudCampaign = campaign;
+    }
+    if (!currentCloudSession(session, token)) return false;
+    const result = await cloud.campaignAction(action, { ...params, revision: cloudCampaign.revision }, token);
+    if (!currentCloudSession(session, token)) return false;
+    cloudCampaign = result;
+    cloudCampaignMode = true;
+    showMenu();
+    setOnlineStatus('Progreso de la campaña online actualizado.');
+    return true;
+  } catch (error) {
+    if (!currentCloudSession(session, token)) return false;
+    if (error.code === 'state_revision_conflict') {
+      try {
+        const campaign = await cloud.getCampaignState(token);
+        if (!currentCloudSession(session, token)) return false;
+        cloudCampaign = campaign;
+        cloudCampaignMode = true;
+        showMenu();
+        setOnlineStatus('La progresión cambió en otra sesión; se actualizó el estado sin repetir la acción.');
+      } catch (refreshError) {
+        if (!currentCloudSession(session, token)) return false;
+        setOnlineStatus(`Conflicto de progresión; tampoco se pudo actualizar: ${errorText(refreshError)}`);
+      }
+    } else showOnlineError(error);
+    return false;
+  }
+}
+
+$('#forge').onclick = async () => {
+  if (cloudCampaignMode) {
+    if (await campaignAction('forge')) goalDone('forge', `Sello forjado en la campaña clasificada. Llévalo a la puerta, a ${DOOR}\u00a0m.`);
+    return;
+  }
   if (update(forgeSeal)) goalDone('forge', `Sello forjado. Llévalo a la puerta, a ${DOOR}\u00a0m.`);
   else showMenu();
 };
@@ -638,7 +984,7 @@ $('#gifts').onchange = () => { sfx('pickGift'); refreshChoice(); };
 $('#heir').onchange = () => { sfx('button'); refreshChoice(); };
 
 $('#restart').onclick = () => {
-  asked = load();
+  asked = activeMenuSave();
   const sum = values => values.reduce((total, n) => total + n, 0);
   $('#lost-minerals').textContent = sum(asked.minerals);
   $('#won').replaceChildren(span('title', 'Ganas:'), ' ', span('', nextRound(asked.round)));
@@ -662,10 +1008,16 @@ $('#restart').onclick = () => {
   $('#gifts input')?.focus({ preventScroll: true });
   $('#again').scrollTop = 0;
 };
-$('#again').onclose = () => {
+$('#again').onclose = async () => {
   if ($('#again').returnValue !== 'yes') return;
   const gift = chosenGift();
   const heir = chosenHeir();
+  if (cloudCampaignMode) {
+    if (await campaignAction('newRound', { round: asked.round, gift, heir })) {
+      goalDone('round', `Empieza otra vuelta clasificada.${gift ? ` Don: ${GIFTS[gift].name}.` : ''}`, gift);
+    }
+    return;
+  }
   if (update(save => newRound(save, asked.round, gift, heir))) {
     goalDone('round', `Empieza otra vuelta.${gift ? ` Don: ${GIFTS[gift].name}.` : ''}`, gift);
   } else showMenu();
@@ -673,13 +1025,17 @@ $('#again').onclose = () => {
 
 $('#lift').onclick = () => {
   const on = $('#lift').getAttribute('aria-pressed') !== 'true';
+  if (cloudCampaignMode) {
+    void campaignAction('lift', { enabled: on }).then(changed => { if (changed) sfx('button'); });
+    return;
+  }
   update(save => { save.lift = on; });
   sfx('button');
   showMenu();
 };
 
 function showMenu() {
-  const save = load();
+  const save = activeMenuSave();
   const bonus = statBonus(save.relics);
   menu.hidden = false;
   const found = listMinerals(save.last.minerals);
@@ -721,9 +1077,709 @@ function showMenu() {
   refreshStart(save);
 }
 
-$('#start').onclick = start;
+function invalidateCloudSession() {
+  cloudSession++;
+  cloudCampaignPending = false;
+  onlineStartPending = false;
+  campaignStatusCheckedDay = '';
+}
+
+function showAccount(account = null, secret = account ? revealedKey : '') {
+  if (account?.id !== cloudAccount?.id) {
+    campaignRunStatus = null;
+    cloudCampaign = null;
+    cloudCampaignMode = false;
+    invalidateCloudSession();
+  }
+  cloudAccount = account;
+  const connected = Boolean(account);
+  const create = $('#account-create');
+  const keyField = $('#account-key');
+  const link = $('#account-link');
+  const alias = $('#account-alias');
+  const aliasSave = $('#account-alias-save');
+  const sync = $('#account-sync');
+  const disconnect = $('#account-disconnect');
+  const copy = $('#account-copy');
+  const download = $('#account-download');
+  const rotate = $('#account-rotate');
+  if (create) create.hidden = connected;
+  if (keyField) {
+    keyField.readOnly = connected;
+    keyField.value = secret;
+    keyField.type = secret ? 'text' : 'password';
+    keyField.placeholder = connected ? 'Llave guardada en este navegador' : 'Pega aquí tu llave privada';
+  }
+  if (link) {
+    link.hidden = connected;
+    link.textContent = 'Enlazar cuenta';
+    link.href = '#';
+  }
+  if (alias) {
+    alias.hidden = false;
+    if (connected) alias.value = account.alias;
+  }
+  if (aliasSave) aliasSave.hidden = !connected;
+  if (sync) sync.hidden = !connected;
+  if (disconnect) disconnect.hidden = !connected;
+  if (copy) copy.hidden = !connected;
+  if (download) download.hidden = !connected;
+  if (rotate) rotate.hidden = !connected;
+  if (disconnect) disconnect.disabled = cloudCampaignPending;
+  const help = $('#account-key-help');
+  if (help) {
+    help.textContent = connected
+      ? 'Copia o descarga tu llave y guárdala en un lugar privado. Cambiarla invalida la anterior. Desconectar no elimina la cuenta ni invalida la llave.'
+      : 'Para enlazar una cuenta, pega su llave. Al crear una, podrás copiar o descargar la nueva llave.';
+  }
+  const status = $('#online-status');
+  if (status) status.dataset.connected = String(connected);
+}
+
+function localSaveSnapshot() {
+  const local = snapshot();
+  if (!local.persistent && !local.exists) throw new CloudError('local_storage_unavailable');
+  return local;
+}
+
+function clearCloudConflict() {
+  cloudConflict = null;
+  const panel = $('#cloud-conflict');
+  if (panel) panel.hidden = true;
+}
+
+async function syncLegacySave(duringResolution = false) {
+  const session = cloudSession, token = cloudAccountToken;
+  if (!currentCloudSession(session, token)) return false;
+  if (cloudResolving && !duringResolution) {
+    setOnlineStatus('Espera a que termine la resolución actual antes de volver a sincronizar.');
+    return false;
+  }
+  try {
+    const remote = await cloud.getSave(token);
+    if (!currentCloudSession(session, token)) return false;
+    if (cloudResolving && !duringResolution) {
+      setOnlineStatus('La sincronización quedó en pausa porque hay una resolución en curso.');
+      return false;
+    }
+    const local = localSaveSnapshot();
+    const localJson = JSON.stringify(local.save);
+    const remoteSave = remote.value === null ? parseSave(null) : parseSave(JSON.stringify(remote.value));
+    const remoteJson = JSON.stringify(remoteSave);
+    clearCloudConflict();
+    if (localJson === remoteJson) {
+      setOnlineStatus('La partida local coincide con la copia de la nube. Estas copias no cuentan para la clasificación.');
+      return true;
+    }
+    cloudConflict = {
+      session,
+      token,
+      localJson,
+      localExists: local.exists,
+      remoteJson,
+      revision: remote.revision,
+      localDate: new Date().toISOString(),
+    };
+    const localDate = $('#cloud-local-date');
+    const remoteDate = $('#cloud-remote-date');
+    if (localDate) {
+      localDate.dateTime = cloudConflict.localDate;
+      localDate.textContent = `${new Date(cloudConflict.localDate).toLocaleString()} (comparación local)`;
+    }
+    if (remoteDate) {
+      remoteDate.removeAttribute('datetime');
+      remoteDate.textContent = 'Sin fecha remota';
+    }
+    if ($('#cloud-conflict')) $('#cloud-conflict').hidden = false;
+    setOnlineStatus('Las copias son distintas. Elige cuál conservar.');
+    return true;
+  } catch (error) {
+    if (currentCloudSession(session, token)) showOnlineError(error);
+    return false;
+  }
+}
+
+async function chooseLocalSave() {
+  if (!cloudConflict || cloudResolving) return;
+  const selected = cloudConflict;
+  if (!currentCloudSession(selected.session, selected.token)) return;
+  cloudResolving = true;
+  try {
+    const current = localSaveSnapshot();
+    if (JSON.stringify(current.save) !== selected.localJson || current.exists !== selected.localExists) {
+      setOnlineStatus('La partida local cambió desde la comparación. Vuelve a sincronizar para revisar el conflicto.');
+      return;
+    }
+    const localValue = selected.localExists ? JSON.parse(selected.localJson) : null;
+    if (!currentCloudSession(selected.session, selected.token)) return;
+    await cloud.putSave(localValue, selected.revision, selected.token);
+    if (!currentCloudSession(selected.session, selected.token)) return;
+    if (cloudConflict !== selected) {
+      setOnlineStatus('La comparación cambió durante la operación. Vuelve a sincronizar para revisar el estado remoto.');
+      return;
+    }
+    clearCloudConflict();
+    setOnlineStatus('Copia local guardada en la nube. No cuenta para la clasificación.');
+  } catch (error) {
+    if (currentCloudSession(selected.session, selected.token)) showOnlineError(error);
+  } finally {
+    cloudResolving = false;
+  }
+}
+
+async function chooseRemoteSave() {
+  if (!cloudConflict || cloudResolving) return;
+  const selected = cloudConflict;
+  if (!currentCloudSession(selected.session, selected.token)) return;
+  cloudResolving = true;
+  try {
+    const current = localSaveSnapshot();
+    if (JSON.stringify(current.save) !== selected.localJson || current.exists !== selected.localExists) {
+      setOnlineStatus('La partida local cambió desde la comparación. Vuelve a sincronizar para revisar el conflicto.');
+      return;
+    }
+    if (!current.persistent) {
+      setOnlineStatus('El guardado local solo está en memoria y no se puede restaurar con seguridad hasta que el almacenamiento vuelva a estar disponible.');
+      return;
+    }
+    if (!currentCloudSession(selected.session, selected.token)) return;
+    const latest = await cloud.getSave(selected.token);
+    if (!currentCloudSession(selected.session, selected.token)) return;
+    const latestSave = latest.value === null ? parseSave(null) : parseSave(JSON.stringify(latest.value));
+    if (cloudConflict !== selected) {
+      setOnlineStatus('La comparación cambió mientras se comprobaba el servidor. Vuelve a elegir la resolución.');
+      return;
+    }
+    if (latest.revision !== selected.revision || JSON.stringify(latestSave) !== selected.remoteJson) {
+      if (await syncLegacySave(true)) {
+        if (!currentCloudSession(selected.session, selected.token)) return;
+        setOnlineStatus('La copia de la nube cambió. Se ha vuelto a comparar; elige de nuevo si siguen siendo distintas.');
+      }
+      return;
+    }
+    const beforeApply = localSaveSnapshot();
+    if (JSON.stringify(beforeApply.save) !== selected.localJson || beforeApply.exists !== selected.localExists) {
+      setOnlineStatus('La partida local cambió desde la comparación. Vuelve a sincronizar para revisar el conflicto.');
+      return;
+    }
+    if (!beforeApply.persistent) {
+      setOnlineStatus('El almacenamiento local dejó de estar disponible; no se aplicó la copia remota.');
+      return;
+    }
+    if (!currentCloudSession(selected.session, selected.token) || cloudConflict !== selected) return;
+    if (selected.localExists) {
+      downloadText(`pozo-copia-local-${dayKey(new Date())}.json`, selected.localJson);
+    }
+    const remoteSave = latestSave;
+    let applied = false;
+    update(save => {
+      if (JSON.stringify(save) !== selected.localJson || cloudConflict !== selected
+        || !currentCloudSession(selected.session, selected.token)) return false;
+      Object.assign(save, remoteSave);
+      applied = true;
+      return true;
+    });
+    if (!applied) {
+      setOnlineStatus('La partida local cambió en otra pestaña. Vuelve a sincronizar para revisar el conflicto.');
+      return;
+    }
+    if (!storageOk) throw new CloudError('local_storage_unavailable');
+    clearCloudConflict();
+    setOnlineStatus('Copia de la nube aplicada en este navegador. No cuenta para la clasificación.');
+  } catch (error) {
+    if (currentCloudSession(selected.session, selected.token)) showOnlineError(error);
+  } finally {
+    cloudResolving = false;
+  }
+}
+
+function visibleKey() {
+  if (revealedKey) return revealedKey;
+  return cloud.credentials.get();
+}
+
+async function refreshLeaderboard() {
+  const status = $('#leaderboard-status');
+  const list = $('#leaderboard-list');
+  if (!API_URL) {
+    if (status) status.textContent = 'La clasificación online no está disponible.';
+    return;
+  }
+  const mode = $('#leaderboard-mode button[aria-pressed="true"]')?.dataset.mode || 'daily';
+  if (!['daily', 'campaign'].includes(mode)) {
+    if (status) status.textContent = 'No se reconoce esta tabla de resultados.';
+    return;
+  }
+  try {
+    const day = utcDayKey();
+    const data = await cloud.getLeaderboard(mode, day);
+    if ($('#leaderboard-day')) $('#leaderboard-day').textContent = `Día (hora del servidor): ${data.day}`;
+    if (list) {
+      list.replaceChildren(...data.entries.map(entry => {
+        const row = document.createElement('tr');
+        const name = document.createElement('td');
+        const depth = document.createElement('td');
+        name.textContent = entry.alias;
+        depth.textContent = `${entry.depth} m`;
+        row.append(name, depth);
+        return row;
+      }));
+      if (!data.entries.length) {
+        const row = document.createElement('tr');
+        row.className = 'empty';
+        const cell = document.createElement('td');
+        cell.colSpan = 2;
+        cell.textContent = 'Todavía no hay resultados verificados.';
+        row.append(cell);
+        list.append(row);
+      }
+    }
+    if (status) status.textContent = `${data.entries.length} ${data.entries.length === 1 ? 'resultado verificado' : 'resultados verificados'} en ${mode === 'daily' ? 'reto diario' : 'campaña'}.`;
+  } catch (error) {
+    if (status) status.textContent = errorText(error);
+  }
+}
+
+async function restoreCampaignState(token) {
+  const session = cloudSession;
+  const credential = token ?? cloudAccountToken;
+  if (!currentCloudSession(session, credential)) return;
+  const request = ++campaignRestore;
+  const day = utcDayKey();
+  cloudCampaignPending = true;
+  if (!game) showMenu();
+  try {
+    campaignStatusCheckedDay = day;
+    const [campaignResult, statusResult] = await Promise.allSettled([
+      cloud.getCampaignState(credential),
+      cloud.getRunStatus('campaign', credential),
+    ]);
+    if (!currentCloudSession(session, credential) || request !== campaignRestore) return;
+    if (campaignResult.status === 'fulfilled') {
+      cloudCampaign = campaignResult.value;
+      cloudCampaignMode = true;
+      setOnlineStatus('Campaña online cargada. La partida local sigue separada.');
+    } else {
+      cloudCampaign = null;
+      cloudCampaignMode = false;
+      showOnlineError(campaignResult.reason);
+    }
+    if (statusResult.status === 'fulfilled' && day === utcDayKey() && campaignStatusCheckedDay === day
+      && statusResult.value.day === day) {
+      const previous = campaignRunStatus;
+      campaignRunStatus = { ...mergeCampaignRunStatus(campaignRunStatus, statusResult.value) };
+      campaignStatusCheckedDay = statusResult.value.day;
+      if (campaignRunUsed(campaignRunStatus)) setOnlineStatus(campaignAttemptMessage);
+      else if (previous?.used && previous.day !== campaignRunStatus.day) {
+        setOnlineStatus('Ha cambiado el día: ya puedes iniciar otro descenso de campaña.');
+      }
+    } else if (statusResult.status === 'rejected' && day === utcDayKey() && campaignStatusCheckedDay === day) {
+      if (campaignResult.status === 'fulfilled') showOnlineError(statusResult.reason);
+    } else if (day === utcDayKey() && campaignStatusCheckedDay === day) {
+      campaignStatusCheckedDay = '';
+    }
+  } finally {
+    if (currentCloudSession(session, credential) && request === campaignRestore) {
+      cloudCampaignPending = false;
+      showAccount(cloudAccount);
+      if (!game) showMenu();
+    }
+  }
+}
+
+async function refreshCampaignStatusAtUtcChange(manual = false) {
+  const today = utcDayKey();
+  if (!API_URL || !cloudAccount) return;
+  const session = cloudSession;
+  const token = cloudAccountToken;
+  if (!currentCloudSession(session, token)) return;
+  if (manual) {
+    if (!campaignStatusRetry || campaignStatusRetry.day !== today || campaignStatusRetry.session !== session
+      || campaignStatusRetry.token !== token || campaignStatusCheckedDay !== today) return;
+    if (campaignStatusRetry.status !== campaignRunStatus && campaignRunStatus?.day === today) {
+      campaignStatusRetry = null;
+      return;
+    }
+  } else if (today === campaignStatusCheckedDay) return;
+  const failedStatusRevision = campaignStatusRetry?.statusRevision;
+  campaignStatusRetry = null;
+  campaignStatusCheckedDay = today;
+  let firstFailed = false;
+  const previous = campaignRunStatus;
+  const hasNewStatus = () => campaignRunStatus !== previous && campaignRunStatus?.day === today;
+  try {
+    let status;
+    try {
+      status = await cloud.getRunStatus('campaign', token);
+    } catch (error) {
+      if (manual) throw error;
+      firstFailed = true;
+      // Se comparte un único reintento con las respuestas de otro día.
+    }
+    if (!currentCloudSession(session, token) || today !== utcDayKey() || campaignStatusCheckedDay !== today) return;
+    if (!manual && status?.day !== today) {
+      if (hasNewStatus()) return;
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      if (!currentCloudSession(session, token) || today !== utcDayKey() || campaignStatusCheckedDay !== today || hasNewStatus()) return;
+      status = await cloud.getRunStatus('campaign', token);
+    }
+    if (!currentCloudSession(session, token) || today !== utcDayKey() || campaignStatusCheckedDay !== today) return;
+    if (status.day !== today) return;
+    campaignRunStatus = mergeCampaignRunStatus(campaignRunStatus, status);
+    campaignStatusCheckedDay = campaignRunStatus.day;
+    if (campaignRunUsed(campaignRunStatus)) setOnlineStatus(campaignAttemptMessage);
+    else if (previous?.used && previous.day !== campaignRunStatus.day
+      && (!manual || setOnlineStatus.revision === failedStatusRevision)) {
+      setOnlineStatus('Ha cambiado el día: ya puedes iniciar otro descenso de campaña.');
+    } else if (manual && setOnlineStatus.revision === failedStatusRevision) {
+      setOnlineStatus('Estado de campaña actualizado.');
+    }
+    refreshStart(load());
+  } catch (error) {
+    if (currentCloudSession(session, token) && today === utcDayKey() && campaignStatusCheckedDay === today && !hasNewStatus()) {
+      showOnlineError(error);
+      if (manual || firstFailed) campaignStatusRetry = {
+        day: today, session, token, status: campaignRunStatus, statusRevision: setOnlineStatus.revision,
+      };
+    }
+  }
+}
+
+function resumeRankedForAccount(account) {
+  if (rankedRun?.accountId !== account?.id || !currentCloudSession(cloudSession, cloudAccountToken)) return;
+  rankedRun.session = cloudSession;
+  rankedRun.awaitingCredential = false;
+  if ((!game || (game.over && !game.daily)) && !rankedRun.submitted) void finishRankedRun(rankedRun);
+}
+
+async function restoreCloudAccount() {
+  if (!API_URL) {
+    setOnlineStatus(credentialStorageError
+      ? 'El servicio online no está disponible y no se pudo acceder a la llave guardada. La partida local sigue disponible.'
+      : 'El servicio online no está disponible. La partida local funciona sin conexión.');
+    const leaderboard = $('#leaderboard-status');
+    if (leaderboard) leaderboard.textContent = 'La clasificación online no está disponible.';
+    return;
+  }
+  let session = cloudSession;
+  try {
+    const token = cloud.credentials.get();
+    if (!token) {
+      showAccount();
+      setOnlineStatus('Desconectado. Puedes crear una cuenta o enlazar una llave; la partida local sigue disponible.');
+      await refreshLeaderboard();
+      return;
+    }
+    const account = await cloud.getAccount(token);
+    if (session !== cloudSession || cloud.credentials.get() !== token) return;
+    showAccount(account);
+    session = cloudSession;
+    cloudAccountToken = token;
+    volatileCloudToken = false;
+    volatilePreviousToken = null;
+    resumeRankedForAccount(account);
+    setOnlineStatus(`Cuenta conectada: ${account.alias}.`);
+    await restoreCampaignState();
+    await refreshLeaderboard();
+  } catch (error) {
+    if (session !== cloudSession) return;
+    showAccount();
+    showOnlineError(error);
+  }
+}
+
+const recoveryKeys = [];
+let rotationConfirmation = null;
+function warnRecoveryUnload(event) {
+  event.preventDefault();
+  event.returnValue = '';
+}
+
+function offerRecoveryKey(key, accountId, note = '') {
+  if (!recoveryKeys.length) addEventListener('beforeunload', warnRecoveryUnload);
+  if (!recoveryKeys.some(entry => entry.key === key)) recoveryKeys.push({ key, accountId, note });
+  const section = $('#account-recovery'), field = $('#account-recovery-keys');
+  if (section) section.hidden = false;
+  if (field) field.value = recoveryKeys.map(entry => `Cuenta: ${entry.accountId}${entry.note ? ` (${entry.note})` : ''}\nLlave: ${entry.key}`).join('\n\n');
+  const notice = $('#recovery-notice');
+  if (notice) notice.textContent = `${recoveryKeys.length} ${recoveryKeys.length === 1 ? 'llave sin guardar' : 'llaves sin guardar'}. Revisa Cuenta.`;
+}
+
+$('#account-recovery-saved')?.addEventListener('click', () => {
+  if (rotationConfirmation) return;
+  recoveryKeys.length = 0;
+  removeEventListener('beforeunload', warnRecoveryUnload);
+  const section = $('#account-recovery'), field = $('#account-recovery-keys'), notice = $('#recovery-notice');
+  if (section) section.hidden = true;
+  if (field) field.value = '';
+  if (notice) notice.textContent = '';
+});
+
+function confirmRotationCandidate(key, previous, accountId) {
+  if (rotationConfirmation) return Promise.resolve(false);
+  offerRecoveryKey(previous, accountId, 'llave anterior: conserva ambas hasta confirmar cuál funciona');
+  offerRecoveryKey(key, accountId, 'posible llave nueva');
+  const controls = $('#account-rotation-confirmation'), saved = $('#account-recovery-saved');
+  if (controls) controls.hidden = false;
+  if (saved) saved.disabled = true;
+  return new Promise(resolve => { rotationConfirmation = resolve; });
+}
+
+function finishRotationConfirmation(confirmed) {
+  if (!rotationConfirmation) return;
+  const resolve = rotationConfirmation;
+  rotationConfirmation = null;
+  const controls = $('#account-rotation-confirmation'), saved = $('#account-recovery-saved');
+  if (controls) controls.hidden = true;
+  if (saved) saved.disabled = false;
+  resolve(confirmed);
+}
+$('#account-rotation-proceed')?.addEventListener('click', () => finishRotationConfirmation(true));
+$('#account-rotation-cancel')?.addEventListener('click', () => finishRotationConfirmation(false));
+
+$('#account-create')?.addEventListener('click', async () => {
+  const session = cloudSession;
+  const operation = ++accountOperation;
+  const isCurrent = () => session === cloudSession && operation === accountOperation;
+  try {
+    const alias = $('#account-alias')?.value;
+    const result = await cloud.createAccount(alias, { isCurrent });
+    if (!isCurrent() || result.recoveryRequired) {
+      offerRecoveryKey(result.apiKey, result.account.id);
+      return;
+    }
+    if (result.credentialStored) {
+      try {
+        if (cloud.credentials.get() !== result.apiKey) {
+          offerRecoveryKey(result.apiKey, result.account.id);
+          return;
+        }
+      } catch {
+        offerRecoveryKey(result.apiKey, result.account.id);
+        return;
+      }
+    }
+    revealedKey = result.apiKey;
+    showAccount(result.account, result.apiKey);
+    cloudAccountToken = result.apiKey;
+    volatileCloudToken = !result.credentialStored;
+    volatilePreviousToken = null;
+    setOnlineStatus(result.credentialStored
+      ? 'Cuenta creada. La llave se muestra ahora; cópiala o descárgala. El servidor no puede recuperarla.'
+      : 'Cuenta creada, pero el navegador no pudo guardar la llave. Cópiala o descárgala ahora; el servidor no puede recuperarla.');
+    if (result.credentialError) $('#account-key-help').textContent = errorText(result.credentialError);
+    await restoreCampaignState(result.apiKey);
+  } catch (error) {
+    if (isCurrent()) showOnlineError(error);
+  }
+});
+
+$('#account-link')?.addEventListener('click', async event => {
+  event.preventDefault();
+  const session = cloudSession;
+  const operation = ++accountOperation;
+  const isCurrent = () => session === cloudSession && operation === accountOperation;
+  try {
+    const key = ($('#account-key')?.value ?? '').trim();
+    const expectedCredential = cloud.credentials.get();
+    const account = await cloud.linkAccount(key, { isCurrent, expectedCredential });
+    if (!isCurrent() || cloud.credentials.get() !== key) return;
+    revealedKey = '';
+    showAccount(account);
+    cloudAccountToken = key;
+    volatileCloudToken = false;
+    volatilePreviousToken = null;
+    resumeRankedForAccount(account);
+    setOnlineStatus(`Cuenta enlazada: ${account.alias}. La llave queda guardada en este navegador.`);
+    await restoreCampaignState();
+  } catch (error) {
+    if (isCurrent()) showOnlineError(error);
+  }
+});
+
+$('#account-copy')?.addEventListener('click', async () => {
+  try {
+    const key = visibleKey();
+    if (!key) throw new CloudError('credential_missing');
+    if (!navigator.clipboard?.writeText) throw new CloudError('clipboard_unavailable');
+    await navigator.clipboard.writeText(key);
+    setOnlineStatus('Llave copiada al portapapeles.');
+  } catch (error) {
+    setOnlineStatus(`No se pudo copiar la llave: ${errorText(error)}`);
+  }
+});
+
+$('#account-download')?.addEventListener('click', () => {
+  try {
+    const key = visibleKey();
+    if (!key) throw new CloudError('credential_missing');
+    downloadText('pozo-account-key.txt', key, 'text/plain');
+    setOnlineStatus('Llave descargada. Guárdala en un lugar privado.');
+  } catch (error) {
+    setOnlineStatus(`No se pudo descargar la llave: ${errorText(error)}`);
+  }
+});
+
+$('#account-rotate')?.addEventListener('click', async () => {
+  if (!confirm('Cambiar la llave invalida la anterior de inmediato. Descarga o copia la nueva antes de cerrar esta página. ¿Continuar?')) return;
+  const session = cloudSession, token = cloudAccountToken, accountId = cloudAccount?.id;
+  if (!accountId || !currentCloudSession(session, token)) return;
+  try {
+    const result = await cloud.rotateKey({
+      token,
+      isCurrent: () => currentCloudSession(session, token),
+      confirmCandidate: (key, previous) => confirmRotationCandidate(key, previous, accountId),
+    });
+    if (result.recoveryRequired || session !== cloudSession || cloudAccount?.id !== accountId) {
+      if (result.outcomeUnknown) {
+        offerRecoveryKey(token, accountId, 'llave anterior: conserva ambas hasta confirmar cuál funciona');
+        offerRecoveryKey(result.apiKey, accountId, 'posible llave nueva');
+      } else {
+        offerRecoveryKey(result.apiKey, accountId);
+      }
+      return;
+    }
+    let stored;
+    try { stored = cloud.credentials.get(); } catch {
+      offerRecoveryKey(result.apiKey, accountId);
+      return;
+    }
+    if (result.credentialStored ? stored !== result.apiKey : stored != null && stored !== token) {
+      offerRecoveryKey(result.apiKey, accountId);
+      return;
+    }
+    invalidateCloudSession();
+    revealedKey = result.apiKey;
+    showAccount(cloudAccount, result.apiKey);
+    cloudAccountToken = result.apiKey;
+    volatileCloudToken = !result.credentialStored;
+    volatilePreviousToken = result.credentialStored ? null : token;
+    if (rankedRun?.accountId === accountId && currentCloudSession(cloudSession, result.apiKey)) {
+      rankedRun.session = cloudSession;
+      rankedRun.awaitingCredential = false;
+      if ((!game || (game.over && !game.daily)) && !rankedRun.submitted) void finishRankedRun(rankedRun);
+    }
+    if (result.credentialStored) {
+      setOnlineStatus('Llave cambiada; la anterior ya no funciona. Copia o descarga la nueva llave ahora.');
+    } else {
+      setOnlineStatus(`Llave cambiada, pero no se pudo guardar en este navegador: ${errorText(result.credentialError)} Copia o descarga la nueva llave ahora.`);
+    }
+  } catch (error) {
+    if (error.code !== 'rotation_cancelled' && currentCloudSession(session, token)) showOnlineError(error);
+  }
+});
+
+$('#account-alias-save')?.addEventListener('click', async () => {
+  const session = cloudSession, token = cloudAccountToken, accountId = cloudAccount?.id;
+  if (!accountId || !currentCloudSession(session, token)) return;
+  try {
+    const account = await cloud.updateAlias($('#account-alias')?.value ?? '', token);
+    if (!currentCloudSession(session, token) || account.id !== accountId) return;
+    showAccount(account);
+    setOnlineStatus(`Nombre actualizado: ${account.alias}.`);
+  } catch (error) {
+    if (currentCloudSession(session, token)) showOnlineError(error);
+  }
+});
+
+$('#account-sync')?.addEventListener('click', () => { void syncLegacySave(); });
+$('#cloud-use-local')?.addEventListener('click', () => { void chooseLocalSave(); });
+$('#cloud-use-remote')?.addEventListener('click', () => { void chooseRemoteSave(); });
+
+$('#account-disconnect')?.addEventListener('click', async () => {
+  const session = cloudSession, token = cloudAccountToken;
+  try {
+    if (cloudCampaignPending) {
+      setOnlineStatus('Espera a que termine la carga de la progresión antes de desconectar.');
+      return;
+    }
+    if (cloudResolving) {
+      setOnlineStatus('Espera a que termine la resolución antes de desconectar la cuenta.');
+      return;
+    }
+    if (!confirm('Desconectar solo borra la llave guardada en este navegador; no revoca la cuenta ni invalida la llave en el servidor. ¿Continuar?')) return;
+    if (!currentCloudSession(session, token)) return;
+    const expectedCredential = cloud.credentials.get();
+    await cloud.credentials.clear({ expectedCredential, isCurrent: () => currentCloudSession(session, token) });
+    if (session !== cloudSession || cloudAccountToken !== token || cloud.credentials.get() !== null) return;
+    invalidateCloudSession();
+    cloudAccountToken = null;
+    volatileCloudToken = false;
+    volatilePreviousToken = null;
+    revealedKey = '';
+    cloudCampaign = null;
+    cloudCampaignMode = false;
+    campaignRunStatus = null;
+    campaignStatusCheckedDay = '';
+    clearCloudConflict();
+    showAccount();
+    setOnlineStatus('Cuenta desconectada localmente. La llave sigue siendo válida en el servidor; desconectar no la revoca.');
+  } catch (error) {
+    if (currentCloudSession(session, token)) showOnlineError(error);
+  }
+});
+
+$('#leaderboard-mode')?.addEventListener('click', event => {
+  const button = event.target.closest('button[data-mode]');
+  if (!button) return;
+  for (const option of $('#leaderboard-mode').querySelectorAll('button[data-mode]')) {
+    option.setAttribute('aria-pressed', String(option === button));
+  }
+  void refreshLeaderboard();
+});
+$('#leaderboard-refresh')?.addEventListener('click', () => {
+  void refreshLeaderboard();
+  void refreshCampaignStatusAtUtcChange(true);
+});
+
+$('#start').onclick = async () => {
+  if (cloudCampaignPending || game || rankedRun || onlineStartPending) return;
+  const policy = campaignStartPolicy({
+    apiConfigured: Boolean(API_URL), linkedAccount: Boolean(cloudAccount),
+  });
+  if (policy === 'local') return start();
+  if (policy === 'ranked') return void startOnline();
+  if (policy === 'require_account') {
+    const generation = runGeneration;
+    try {
+      await cloud.getLeaderboard('daily');
+      if (generation !== runGeneration || game || cloudAccount) return;
+      setOnlineStatus(errorText(new CloudError('require_account')));
+    } catch (error) {
+      if (generation !== runGeneration || game || cloudAccount) return;
+      const afterProbe = campaignStartPolicy({
+        apiConfigured: Boolean(API_URL), linkedAccount: false, error,
+      });
+      if (afterProbe === 'local') {
+        setOnlineStatus('No se pudo conectar; el descenso se jugará y guardará localmente.');
+        start();
+      } else if (afterProbe === 'require_account') {
+        setOnlineStatus(errorText(new CloudError('require_account')));
+      } else showOnlineError(error);
+    }
+  }
+};
 $('#challenge').onclick = startChallenge;
 $('#journal summary').onclick = () => sfx('button'); // al abrirlo y al cerrarlo
-setInterval(() => { if (!game) refreshStart(load()); }, 1000);
-addEventListener('storage', () => { if (!game && !ending) showMenu(); });
+setInterval(() => {
+  if (!game) refreshStart(load());
+  void refreshCampaignStatusAtUtcChange();
+}, 1000);
+addEventListener('storage', event => {
+  if (credentialStorage && event.storageArea === credentialStorage && (event.key === CREDENTIAL_KEY || event.key === null)) {
+    invalidateCloudSession();
+    revealedKey = '';
+    cloudAccountToken = null;
+    volatileCloudToken = false;
+    volatilePreviousToken = null;
+    cloudCampaign = null;
+    cloudCampaignMode = false;
+    campaignRunStatus = null;
+    clearCloudConflict();
+    showAccount();
+    void restoreCloudAccount();
+  }
+  if (!game && !ending) showMenu();
+});
 showMenu();
+void restoreCloudAccount();

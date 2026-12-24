@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDaily, step, UPGRADES, DAILY_LEVEL, HORIZON, TILE } from '../src/game.js';
-import { parseSave, dailySeed, seedFor, canPlay, canPlayDaily, startRun, startDaily, recordDaily, shownMark, helmetMarks } from '../src/save.js';
+import { parseSave, dailySeed, seedFor, canPlay, canPlayDaily, canStartDaily, rankedReplayPending, startRun, startDaily, recordDaily, shownMark, helmetMarks } from '../src/save.js';
 
 test('el reto da a todos el mismo equipo, sin nada de la partida, y el paso de 1000 m abierto', () => {
   const g = createDaily(1);
@@ -32,9 +32,20 @@ test('la semilla del reto cambia cada día y no es la del descenso normal', () =
 
 test('un intento al día, aparte del descenso normal; sin límite, los que se quiera', () => {
   const save = parseSave(null);
+  assert.ok(canStartDaily(save, '2026-12-23'), 'la consulta de campaña no condiciona el reto local');
+  assert.ok(!canStartDaily(save, '2026-12-23', { onlineStartPending: true }));
+  assert.ok(!canStartDaily(save, '2026-12-23', { rankedRun: true }));
+  assert.ok(canStartDaily(save, '2026-12-23', { rankedRun: true, rankedRunPending: true }));
+  assert.ok(!canStartDaily(save, '2026-12-23', { rankedRun: true, rankedRunPending: true, gameActive: true }));
+  assert.ok(!canStartDaily(save, '2026-12-23', { rankedRun: true, rankedRunPending: true, onlineStartPending: true }));
+  assert.ok(!canStartDaily(save, '2026-12-23', { gameActive: true }));
+  assert.ok(rankedReplayPending({ submitted: true }));
+  assert.ok(rankedReplayPending({ awaitingCredential: true }));
+  assert.ok(!rankedReplayPending({ submitted: false }));
   assert.ok(startDaily(save, '2026-12-23'));
   assert.ok(!startDaily(parseSave(JSON.stringify(save)), '2026-12-23'), 'se consume al empezar');
   assert.ok(!canPlayDaily(save, '2026-12-22'));
+  assert.ok(!canStartDaily(save, '2026-12-23'), 'sigue respetando el intento diario consumido');
   assert.ok(canPlay(save, '2026-12-23'));
   assert.ok(startRun(save, '2026-12-23'));
   assert.ok(canPlayDaily(save, '2026-12-24'));

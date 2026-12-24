@@ -3,8 +3,18 @@ import { RELICS } from './lore.js';
 
 const KEY = 'pozo';
 const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+export const utcDayKey = (date = new Date()) => date.toISOString().slice(0, 10);
+export const campaignRunUsed = (status, today = utcDayKey()) =>
+  status?.mode === 'campaign' && status.day === today && status.used === true;
+// Un intento confirmado no puede deshacerse por una consulta anterior del mismo día.
+export const mergeCampaignRunStatus = (previous, next) =>
+  next?.mode === 'campaign' && campaignRunUsed(previous, next.day) ? previous : next;
 const stock = list => STOCK.map((_, i) => count(list?.[i]));
-const validDay = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+const validDay = v => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return '';
+  const date = new Date(`${v}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === v ? v : '';
+};
 // Índices de RELICS, sin repetidos ni basura.
 const relicList = list => RELICS.flatMap((_, i) => (Array.isArray(list) && list.includes(i) ? [i] : []));
 
@@ -52,20 +62,28 @@ export function parseSave(raw) {
 }
 
 export function dayKey(date) {
-  const pad = n => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return date.toISOString().slice(0, 10);
 }
 
 export const seedFor = day => Number(day.replaceAll('-', ''));
 
-export const canPlay = (save, day) => day > save.lastDay;
+export const canPlay = (save, day) => validDay(day) === day && day > save.lastDay;
+
+// Solo la ausencia de respuesta permite un descenso local; HTTP (aunque esté cerrado por ranked_disabled) no.
+export function campaignStartPolicy({ apiConfigured, linkedAccount, error = null }) {
+  if (!apiConfigured) return 'local';
+  if (error?.code === 'network_error' && !error.status) return 'local';
+  if (!linkedAccount) return !error || error.status > 0 ? 'require_account' : 'blocked';
+  return error ? 'blocked' : 'ranked';
+}
 
 export function nextRunAt(save) {
   const [year, month, day] = save.lastDay.split('-').map(Number);
-  return new Date(year, month - 1, day + 1);
+  return new Date(Date.UTC(year, month - 1, day + 1));
 }
 
 export function startRun(save, day, limited = true) {
+  if (validDay(day) !== day) return false;
   if (limited && !canPlay(save, day)) return false;
   save.lastDay = day;
   save.runs++;
@@ -76,9 +94,15 @@ export function startRun(save, day, limited = true) {
 // El reto diario va aparte: su intento y sus marcas no tocan nada más de la partida.
 export const dailySeed = day => seedFor(day) ^ 0x40000000; // nunca coincide con la de un descenso normal
 
-export const canPlayDaily = (save, day) => day > save.daily.day;
+export const canPlayDaily = (save, day) => validDay(day) === day && day > save.daily.day;
+
+export const rankedReplayPending = run => Boolean(run && (run.awaitingCredential || run.submitted));
+
+export const canStartDaily = (save, day, { limited = true, gameActive = false, onlineStartPending = false, rankedRun = false, rankedRunPending = false } = {}) =>
+  !gameActive && !onlineStartPending && (!rankedRun || rankedRunPending) && (!limited || canPlayDaily(save, day));
 
 export function startDaily(save, day, limited = true) {
+  if (validDay(day) !== day) return false;
   if (limited && !canPlayDaily(save, day)) return false;
   if (day !== save.daily.day) Object.assign(save.daily, { day, today: 0 });
   return true;
@@ -86,6 +110,8 @@ export function startDaily(save, day, limited = true) {
 
 // `day` es el día en que empezó: si ya hay un reto de otro día, solo puede mejorar la marca de siempre.
 export function recordDaily(save, day, depth) {
+  if (validDay(day) !== day) return;
+  depth = count(depth);
   save.daily.best = Math.max(save.daily.best, depth);
   if (day === save.daily.day) save.daily.today = Math.max(save.daily.today, depth);
 }
@@ -189,6 +215,20 @@ export function load() {
   seen = text;
   storageOk = true;
   return parseSave(text);
+}
+
+export function snapshot() {
+  const save = load();
+  let text;
+  try { text = localStorage.getItem(KEY); } catch {
+    return { save, exists: memory !== null, persistent: false };
+  }
+  if (!storageOk && memory !== null && (text === null || text === seen)) {
+    return { save: parseSave(memory), exists: true, persistent: false };
+  }
+  seen = text;
+  storageOk = true;
+  return { save: parseSave(text), exists: text !== null, persistent: true };
 }
 
 // Relee antes de cambiar para no pisar lo guardado desde otra pestaña.
