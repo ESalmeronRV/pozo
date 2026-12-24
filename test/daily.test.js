@@ -31,7 +31,7 @@ test('la semilla del reto cambia cada día y no es la del descenso normal', () =
 });
 
 test('un intento al día, aparte del descenso normal; sin límite, los que se quiera', () => {
-  const save = parseSave(null);
+  const save = parseSave('{"round":1}');
   assert.ok(canStartDaily(save, '2026-12-23'), 'la consulta de campaña no condiciona el reto local');
   assert.ok(!canStartDaily(save, '2026-12-23', { onlineStartPending: true }));
   assert.ok(!canStartDaily(save, '2026-12-23', { rankedRun: true }));
@@ -53,7 +53,7 @@ test('un intento al día, aparte del descenso normal; sin límite, los que se qu
 });
 
 test('el reto solo guarda sus dos marcas', () => {
-  const save = parseSave(JSON.stringify({ best: 50, runs: 3, minerals: [4], lastDay: '2026-12-20' }));
+  const save = parseSave(JSON.stringify({ best: 50, runs: 3, minerals: [4], lastDay: '2026-12-20', round: 1 }));
   const rest = ({ daily, ...other }) => structuredClone(other);
   const before = rest(save), marks = helmetMarks(save);
   startDaily(save, '2026-12-23');

@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
-import { parseSave, campaignStartPolicy } from '../src/save.js';
+import { parseSave, campaignStartPolicy, reconcileCampaignTicket } from '../src/save.js';
 import { UPGRADES } from '../src/game.js';
+import { preparePendingRankedFixture } from './ranked-ui-fixture.js';
 
 const source = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
 const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
@@ -17,10 +18,11 @@ function startHarness(today) {
   const ticket = deferred(), save = parseSave(null), messages = [];
   const context = vm.createContext({
     $: () => null, API_URL: 'https://example.invalid', utcDayKey: () => typeof today === 'function' ? today() : today,
-    campaignRunUsed: () => false, campaignStartPolicy, parseSave, UPGRADES,
+    campaignRunUsed: () => false, campaignStartPolicy, parseSave, reconcileCampaignTicket, UPGRADES,
     cloud: { getCampaignState: async () => ({}), startRun: () => ticket.promise },
     setOnlineStatus: text => messages.push(text), showOnlineError() {}, refreshStart() {}, load: () => save,
     start() {}, createGame: () => ({}), createWatcher: () => ({}), enter() {},
+    setRankedRetry() {}, credentialStorage: {}, preparePendingRanked: preparePendingRankedFixture, restoreRankedGame: () => ({}),
     MAX_REPLAY_FRAMES: 100, campaignAttemptMessage: 'intento consumido',
   });
   vm.runInContext(`let game = null, rankedRun = null, cloudCampaignPending = false, cloudAccount = { id: 'A', alias: 'A' },
@@ -54,8 +56,23 @@ test('un ticket de ayer recibido después de medianoche no crea partida', async 
   await pending;
   assert.equal(vm.runInContext('game', context), null);
   assert.equal(vm.runInContext('rankedRun', context), null);
-  assert.match(messages.at(-1), /consumi/);
+  assert.match(messages.at(-1), /guardó/);
   assert.equal(vm.runInContext('onlineStartPending', context), false);
+});
+
+test('recuperar un ticket anterior no sustituye el estado UTC de hoy', async () => {
+  const { context, ticket, save, messages } = startHarness('2026-12-24');
+  vm.runInContext(`campaignRunStatus = { mode: 'campaign', day: '2026-12-24', used: true };
+    campaignStatusCheckedDay = '2026-12-24'`, context);
+  const pending = vm.runInContext('startOnline(true)', context);
+  await new Promise(resolve => setImmediate(resolve));
+  ticket.resolve({ config: { ...save, seed: 1 }, day: '2026-12-23', runId: 'ticket', replay: { maxFrames: 100 } });
+  await pending;
+  assert.equal(vm.runInContext('rankedRun.day', context), '2026-12-23');
+  assert.equal(vm.runInContext('campaignRunStatus.day', context), '2026-12-24');
+  assert.equal(vm.runInContext('campaignRunStatus.used', context), true);
+  assert.equal(vm.runInContext('campaignStatusCheckedDay', context), '2026-12-24');
+  assert.match(messages.at(-1), /2026-12-23.*UTC/);
 });
 
 test('cambiar la credencial en otra pestaña invalida sesión y recarga cuenta', () => {

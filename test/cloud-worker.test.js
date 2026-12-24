@@ -20,7 +20,9 @@ function fixtureDatabase({ state = parseSave(null), legacy = null, usedModes = [
     legacy_save_json: legacy,
     server_state_json: JSON.stringify(state),
     state_revision: 0,
+    progress_generation: 0,
     token_hash: null,
+    credential_generation: 0,
   };
   let accountReads = 0;
   let runWrites = 0;
@@ -39,6 +41,10 @@ function fixtureDatabase({ state = parseSave(null), legacy = null, usedModes = [
                 accountReads++;
                 return values[0] === account.token_hash ? { ...account } : null;
               }
+              if (sql.includes('SELECT token_hash, credential_generation FROM accounts')) {
+                return values[0] === account.id
+                  ? { token_hash: account.token_hash, credential_generation: account.credential_generation } : null;
+              }
               if (sql.includes('INSERT INTO runs')) {
                 if (failRunInsert instanceof Error) throw failRunInsert;
                 if (failRunInsert) return null;
@@ -46,8 +52,7 @@ function fixtureDatabase({ state = parseSave(null), legacy = null, usedModes = [
                 return { id: values[0] };
               }
               if (sql.includes('FROM runs WHERE user_id = ? AND mode = ? AND day_utc = ?')) {
-                return values[0] === account.id && values[2] === utcDay() && usedModes.includes(values[1])
-                  ? { id: 'existing-run' } : null;
+                return { count: values[0] === account.id && values[2] === utcDay() && usedModes.includes(values[1]) ? 1 : 0 };
               }
               if (sql.includes('SELECT state_revision FROM accounts')) {
                 return { state_revision: account.state_revision };
@@ -57,16 +62,19 @@ function fixtureDatabase({ state = parseSave(null), legacy = null, usedModes = [
             },
             async run() {
               if (sql.includes('SET server_state_json')) {
-                const [serialized, accountId, expectedRevision] = values;
-                if (accountId !== account.id || expectedRevision !== account.state_revision) return { meta: { changes: 0 } };
+                const [serialized, accountId, expectedRevision, expectedHash, generation] = values;
+                if (accountId !== account.id || expectedRevision !== account.state_revision
+                  || expectedHash !== account.token_hash || generation !== account.credential_generation) return { meta: { changes: 0 } };
                 account.server_state_json = serialized;
                 account.state_revision++;
                 return { meta: { changes: 1 } };
               }
               if (sql.includes('SET token_hash')) {
-                const [nextHash, accountId, expectedHash] = values;
-                if (accountId !== account.id || expectedHash !== account.token_hash) return { meta: { changes: 0 } };
+                const [nextHash, accountId, expectedHash, generation] = values;
+                if (accountId !== account.id || expectedHash !== account.token_hash
+                  || generation !== account.credential_generation) return { meta: { changes: 0 } };
                 account.token_hash = nextHash;
+                account.credential_generation++;
                 return { meta: { changes: 1 } };
               }
               throw new Error(`unexpected run query: ${sql}`);
@@ -98,11 +106,11 @@ test('run status is authenticated and derives today UTC consumption from runs fo
 
   const campaign = await worker.fetch(request('/api/runs/status?mode=campaign'), env);
   assert.equal(campaign.status, 200);
-  assert.deepEqual(await campaign.json(), { mode: 'campaign', day: utcDay(), used: true });
+  assert.deepEqual(await campaign.json(), { mode: 'campaign', day: utcDay(), used: false, attempts: 1, limit: 3, generation: 0 });
 
   const daily = await worker.fetch(request('/api/runs/status?mode=daily'), env);
   assert.equal(daily.status, 200);
-  assert.deepEqual(await daily.json(), { mode: 'daily', day: utcDay(), used: false });
+  assert.deepEqual(await daily.json(), { mode: 'daily', day: utcDay(), used: false, attempts: 0, limit: 1, generation: 0 });
 
   const invalidMode = await worker.fetch(request('/api/runs/status?mode=other'), env);
   assert.equal(invalidMode.status, 400);
@@ -117,17 +125,17 @@ test('run insert distinguishes a duplicate ticket from a database failure', asyn
   const { database, account } = fixtureDatabase({ failRunInsert: true });
   account.token_hash = await digest(TOKEN);
   const response = await worker.fetch(request('/api/runs', {
-    method: 'POST', body: { mode: 'campaign' },
+    method: 'POST', body: { mode: 'campaign', requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', protocol: 2 },
   }), { DB: database, RANKED_ENABLED: 'true' });
   assert.equal(response.status, 409);
   assert.deepEqual(await response.json(), {
-    error: 'daily_attempt_used', details: { mode: 'campaign', day: utcDay() },
+    error: 'daily_attempt_used', details: { mode: 'campaign', day: utcDay(), generation: 0 },
   });
 
   const failed = fixtureDatabase({ failRunInsert: new Error('D1 unavailable') });
   failed.account.token_hash = await digest(TOKEN);
   const unavailable = await worker.fetch(request('/api/runs', {
-    method: 'POST', body: { mode: 'campaign' },
+    method: 'POST', body: { mode: 'campaign', requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', protocol: 2 },
   }), { DB: failed.database, RANKED_ENABLED: 'true' });
   assert.equal(unavailable.status, 503);
   assert.deepEqual(await unavailable.json(), { error: 'storage_unavailable' });

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
-import { campaignStartPolicy } from '../src/save.js';
+import { campaignStartPolicy, rankedVerificationNotice } from '../src/save.js';
 
 const source = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
 const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
@@ -52,7 +52,7 @@ test('un token cambiado antes de storage no consume un ticket de otra cuenta', a
   let token = 'A', ticketCalls = 0;
   const read = deferred(), calls = [];
   const context = vm.createContext({
-    API_URL: 'https://example.invalid', campaignRunUsed: () => false, campaignStartPolicy,
+    API_URL: 'https://example.invalid', utcDayKey: () => '2026-12-23', campaignRunUsed: () => false, campaignStartPolicy,
     cloud: { credentials: { get: () => token }, getCampaignState: t => { calls.push(t); return read.promise; },
       startRun: () => { ticketCalls++; } },
   });
@@ -80,7 +80,7 @@ test('el replay pendiente solo se reanuda con la misma identidad y la llave conf
         getCampaignState: async () => ({}) },
       showAccount(account) { context.cloudAccount = account; },
       setOnlineStatus() {}, showOnlineError() {}, showMenu() {}, refreshLeaderboard: async () => {},
-      restoreCampaignState: async () => {},
+      restoreCampaignState: async () => {}, rankedVerificationNotice,
     });
     vm.runInContext(`let cloudAccount = null, cloudAccountToken = null, volatileCloudToken = false, cloudSession = 1,
       cloudCampaign, cloudCampaignMode, game = { over: true },

@@ -7,7 +7,7 @@ import {
   PALETTE as P, ZONE_NAMES, zoneAt, pickZone, hash, makeCanvas, textSprite, TILES, EDGES, WALLS, DECOR,
   BACKGROUNDS, ORES, ORE_ICONS, ORE_SHADOWS, ORE_GLINTS, ENEMIES, ENEMY_EYES, MINER, MINER_HURT, MINER_BLOCK,
   MINER_DEAD, BUBBLES, PICK, FLAME, HEADFRAME, RELIC_ICONS, RELICS_BURIED, TWINKLE, ICON_AIR, ICON_BURN, ICON_SHIELD,
-  SEAL, SEAL_RINGS, SEAL_GEMS, DOOR_ART, DOOR_HATCH, HATCH_GEMS, helmet, visibleMarks, markLine, ICON_CHALLENGE,
+  SEAL, SEAL_RINGS, SEAL_GEMS, DOOR_ART, DOOR_HATCH, HATCH_GEMS, helmet, visibleMarks, markLine, TITLE_MINER, ICON_CHALLENGE,
   GIFT_ICONS, ANCHOR_MARK,
 } from './art.js';
 import { RELICS } from './lore.js';
@@ -1251,29 +1251,11 @@ function dawn({ c, rect, t, marks, slain }) {
   if (cut && t < 3.2) c.drawImage(TWINKLE[Math.floor(t * 6) % 2], 42 + x - 1, 70 + y - 3);
 }
 
-// Estampa del menú: la boca del pozo y las cinco zonas que hay debajo.
-export function drawTitle(canvas) {
+// Retrato sin spoilers. marks debe proceder de helmetMarks del guardado activo.
+export function drawTitle(canvas, marks = 0) {
   const c = canvas.getContext('2d');
-  const rect = (x, y, w, h, color) => { c.fillStyle = color; c.fillRect(x, y, w, h); };
-  rect(0, 0, 140, 40, P.sky1);
-  rect(0, 24, 140, 16, P.sky2);
-  rect(14, 9, 24, 4, P.sky3);
-  rect(106, 15, 20, 4, P.sky3);
-  for (let x = 0; x < 140; x += 5) rect(x, 34 - Math.round(Math.sin(x / 17) * 3), 5, 10, P.leaf1);
-  c.drawImage(HEADFRAME, 35, -6);
-  TILES.forEach((tiles, zone) => {
-    const y = 40 + zone * 10;
-    rect(0, y, 140, 10, BACKGROUNDS[zone]);
-    for (let col = 0; col < 7; col++) {
-      if (col === 3) continue;
-      c.drawImage(tiles[(col + zone) % 3], 0, 0, 20, 10, col * 20, y, 20, 10);
-    }
-  });
-  rect(0, 40, 60, 2, P.leaf2);
-  rect(80, 40, 60, 2, P.leaf2);
-  c.drawImage(MINER[1][3], 65, 41);
-  c.drawImage(ORES[3], 0, 0, 20, 10, 20, 50, 20, 10);
-  c.drawImage(ORES[4], 0, 0, 20, 10, 100, 70, 20, 10);
-  c.drawImage(ENEMIES[1][1][1][0], 64, 58);
-  c.drawImage(ENEMIES[3][1][-1][0], 64, 73);
+  c.imageSmoothingEnabled = false;
+  c.drawImage(TITLE_MINER, 0, 0);
+  c.drawImage(helmet(marks, false), 42, 2);
+  canvas.setAttribute('aria-label', `Minero con casco: ${marks} ${marks === 1 ? 'raya' : 'rayas'}`);
 }

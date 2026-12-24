@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CloudClient as BaseCloudClient, CloudError, CredentialStore, MAX_REPLAY_FRAMES } from '../src/cloud.js';
+import { STOCK } from '../src/game.js';
 
 const locks = { request: async (name, options, action) => (action ?? options)({ name }) };
 class CloudClient extends BaseCloudClient {
@@ -116,7 +117,7 @@ test('endpoints, métodos, cabeceras y cuerpos respetan el contrato exacto', asy
     { version: 1, revision: 1, value: { levels: {} }, classification: 'legacy-unclassified' },
     { runId: '123e4567-e89b-12d3-a456-426614174000', mode: 'daily', day: '2026-12-23', config: { seed: 42 }, replay: { encoding: 'digits', maxFrames: 18000 } },
     { runId: '223e4567-e89b-12d3-a456-426614174000', mode: 'campaign', day: '2026-12-23', config: campaign, replay: { encoding: 'digits', maxFrames: 18000 } },
-    { mode: 'daily', day: '2026-12-23', outcome: { depth: 100, won: false, minerals: [], relics: [], bossSlain: false, frames: 4 }, classification: 'server-replayed' },
+    { mode: 'daily', day: '2026-12-23', outcome: { depth: 100, won: false, minerals: STOCK.map(() => 0), relics: [], bossSlain: false, frames: 4 }, classification: 'server-replayed' },
     { mode: 'daily', day: '2026-12-23', entries: [{ id: 'public-id', alias: 'Miner', depth: 100, updatedAt: '2026-12-23T12:00:00.000Z' }] },
   ];
   const client = new CloudClient({
@@ -136,8 +137,8 @@ test('endpoints, métodos, cabeceras y cuerpos respetan el contrato exacto', asy
   await client.updateAlias('Miner 2');
   await client.getSave();
   await client.putSave({ levels: {} }, 0);
-  await client.startRun('daily');
-  await client.startRun('campaign');
+  await client.startRun('daily', undefined, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  await client.startRun('campaign', undefined, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
   await client.submitReplay('123e4567-e89b-12d3-a456-426614174000', '0127');
   await client.getLeaderboard('daily', '2026-12-23');
 
@@ -162,8 +163,8 @@ test('endpoints, métodos, cabeceras y cuerpos respetan el contrato exacto', asy
   assert.deepEqual(JSON.parse(requests[2].init.body), { alias: 'Miner 2' });
   assert.equal(requests[3].init.headers.Authorization, 'Bearer link-key');
   assert.deepEqual(JSON.parse(requests[4].init.body), { version: 1, revision: 0, value: { levels: {} } });
-  assert.deepEqual(JSON.parse(requests[5].init.body), { mode: 'daily' });
-  assert.deepEqual(JSON.parse(requests[6].init.body), { mode: 'campaign' });
+  assert.deepEqual(JSON.parse(requests[5].init.body), { mode: 'daily', requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  assert.deepEqual(JSON.parse(requests[6].init.body), { mode: 'campaign', requestId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' });
   assert.deepEqual(JSON.parse(requests[7].init.body), { replay: '0127' });
   assert.equal(requests[8].init.headers.Authorization, undefined);
   assert.equal(MAX_REPLAY_FRAMES, 18_000);
@@ -264,6 +265,7 @@ test('getRunStatus valida estrictamente el modo, el día UTC y el indicador de i
       return response({ mode: 'campaign', day: '2026-12-23', used: true });
     },
   });
+
   assert.deepEqual(await client.getRunStatus('campaign', 'account-key'), {
     mode: 'campaign', day: '2026-12-23', used: true,
   });
@@ -283,4 +285,20 @@ test('getRunStatus valida estrictamente el modo, el día UTC y el indicador de i
     });
     await assert.rejects(invalidClient.getRunStatus('campaign'), { code: 'invalid_response' });
   }
+});
+
+test('startRun solicita explícitamente recuperar un intento anterior', async () => {
+  const requestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  let sent;
+  const client = new CloudClient({
+    baseUrl: 'https://worker.example',
+    fetchImpl: async (url, init) => {
+      sent = JSON.parse(init.body);
+      return response({ runId: requestId, mode: 'daily', day: '2026-12-23',
+        config: { seed: 20261223 }, replay: { maxFrames: 18000 } });
+    },
+  });
+  const run = await client.startRun('daily', 'token', requestId, { resume: true });
+  assert.deepEqual(sent, { mode: 'daily', requestId, resume: true });
+  assert.equal(run.day, '2026-12-23');
 });

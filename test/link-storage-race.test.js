@@ -40,7 +40,7 @@ test('una llave cambiada tras validar A no asocia A a B ni reanuda el replay', a
     showAccount: () => { displayed++; }, setOnlineStatus() {}, showOnlineError() {},
     restoreCampaignState: async () => {}, resumeRankedForAccount: () => { resumes++; },
   });
-  vm.runInContext(`let cloudSession = 0, accountOperation = 0, revealedKey = '', cloudAccountToken = null,
+  vm.runInContext(`let rankedRun = null, cloudSession = 0, accountOperation = 0, revealedKey = '', cloudAccountToken = null,
     volatileCloudToken = false, volatilePreviousToken = null;\n${handler}`, context);
   const pending = elements['#account-link'].handler({ preventDefault() {} });
   stored = 'key-B';

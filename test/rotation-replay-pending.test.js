@@ -2,6 +2,50 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
+import { rankedVerificationNotice } from '../src/save.js';
+
+test('rotar tras un fallo de verificación actualiza el botón al terminar el reintento', async () => {
+  const source = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+  const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+  for (const succeeds of [true, false]) {
+    let token = 'old', retryVisible = false;
+    const sends = [], elements = {};
+    const context = vm.createContext({
+      $: selector => elements[selector] ??= { addEventListener(type, fn) { this.handler = fn; } },
+      confirm: () => true, rankedVerificationNotice,
+      cloud: {
+        credentials: { get: () => token },
+        submitReplay: async (_id, _inputs, credential) => {
+          sends.push(credential);
+          if (sends.length === 1 || !succeeds) throw { code: 'network_error' };
+          return { classification: 'server-replayed', mode: 'campaign', day: '2026-12-23', outcome: { depth: 1 } };
+        },
+        rotateKey: async () => { token = 'new'; return { apiKey: token, credentialStored: true }; },
+        getCampaignState: async () => ({}),
+      },
+      setRankedRetry: visible => { retryVisible = visible; },
+      errorText: () => 'Sin conexión', setOnlineStatus() {}, refreshStart() {}, load: () => ({}),
+      showAccount() {}, showOnlineError() {}, showMenu() {}, refreshLeaderboard: async () => {},
+    });
+    vm.runInContext(`let cloudAccount = { id: 'A' }, cloudAccountToken = 'old', volatileCloudToken = false,
+      volatilePreviousToken = null, cloudSession = 0, cloudCampaign, cloudCampaignMode, revealedKey = '', game = null,
+      rankedRun = { session: 0, accountId: 'A', runId: 'ticket', replay: '1', persisted: false,
+        mode: 'campaign', day: '2026-12-23', eligible: true, submitted: false };
+      function invalidateCloudSession() { cloudSession++; }
+      ${part('function currentCloudSession(', '\nconst setOnlineStatus')}
+      ${part('async function finishRankedRun(', '\nlet onlineStartPending')}
+      ${part("$('#account-rotate')?.addEventListener", "\n$('#account-sync')")}`, context);
+    await vm.runInContext('finishRankedRun(rankedRun)', context);
+    assert.equal(retryVisible, true);
+    assert.equal(vm.runInContext('rankedRun.replay', context), '1');
+    await elements['#account-rotate'].handler();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sends, ['old', 'new']);
+    assert.equal(retryVisible, !succeeds);
+    assert.equal(vm.runInContext('rankedRun === null', context), succeeds);
+    if (!succeeds) assert.equal(vm.runInContext('rankedRun.awaitingCredential', context), true);
+  }
+});
 
 test('rotar mientras se verifica conserva el resultado y no lo envía dos veces', async () => {
   const source = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -70,7 +114,8 @@ test('un 401 durante la rotación conserva el replay hasta confirmar la misma cu
         getCampaignState: async () => ({}),
       },
       showAccount() {}, setOnlineStatus() {}, showOnlineError() {}, showMenu() {},
-      refreshLeaderboard: async () => {}, offerRecoveryKey() {},
+      refreshLeaderboard: async () => {}, offerRecoveryKey() {}, rankedVerificationNotice,
+      setRankedRetry() {}, errorText: () => 'Llave rechazada',
     });
     vm.runInContext(`let cloudAccount = { id: 'A' }, cloudAccountToken = 'old', volatileCloudToken = false;
       let cloudSession = 0, cloudCampaign, cloudCampaignMode, revealedKey = '', game = { over: true };

@@ -1,6 +1,6 @@
 # El Pozo
 
-Incremental minimalista de navegador. Un minero cae por un pozo una vez al día: pica vetas, esquiva o aplasta enemigos, mejora su equipo para llegar más hondo y desentierra las reliquias de quienes excavaron antes.
+Incremental minimalista de navegador. Un minero cae por un pozo hasta tres veces por día UTC: pica vetas, esquiva o aplasta enemigos, mejora su equipo para llegar más hondo y desentierra las reliquias de quienes excavaron antes.
 
 No hay monedas: las mejoras piden minerales concretos. Cuanto más hondo, mejores son (cobre, hierro, plata, oro, amatista, obsidiana y rubí infernal).
 
@@ -13,22 +13,22 @@ Reunirlas todas abre un último objetivo, una puerta en la sala del Devorador, y
 Hay cinco dones permanentes: Segundo aliento, Rompecorazas, Ancla, Montacargas y Herencia. Al empezar otra vuelta se elige además uno, entre tres de los que faltan (o los que queden). El menú dice qué hace cada uno de los que tienes.
 
 ## Reto diario
-Un descenso aparte, para competir por profundidad: cada día, el mismo pozo y el mismo equipo (nivel 10) para todos, un solo intento y sin jefe. No da nada ni gasta el descenso normal; se guardan la mejor marca de hoy y la de siempre.
+Se desbloquea al cruzar la puerta por primera vez. Es un descenso aparte para competir por profundidad: cada día UTC, el mismo pozo y el mismo equipo (nivel 10) para todos, un solo intento y sin jefe. No da nada ni gasta los intentos normales; se guardan la mejor marca de hoy y la de siempre.
 
 ## Jugar en local
 `npm start` y abre http://localhost:8000. Desde un móvil en la misma red, usa la IP del ordenador. Necesita Python 3; no hay nada que instalar.
 
 - Teclado: flechas o A/D para moverse; arriba, W o espacio para el jetpack.
-- Táctil: el tercio izquierdo mueve a la izquierda, el central a la derecha y el derecho activa el jetpack.
+- Táctil: usa los botones inferiores para moverte y activar el jetpack.
 
-Para repetir el descenso mientras desarrollas, borra la partida en la consola: `localStorage.removeItem('pozo')` y recarga.
+El menú permite reiniciar la partida con confirmación. El reinicio borra el progreso y restablece los intentos de ambos modos; conserva la cuenta y las marcas ya publicadas, por lo que permite conseguir más intentos clasificados ese mismo día.
 
 ## Desarrollo
 `npm test` ejecuta los tests (Node 22 o posterior). El flujo con los agentes `developer`, `designer`, `sound`, `reviewer` y `tester` está en [AGENTS.md](AGENTS.md).
 
 ## Publicar
 
-Es una web estática: sirve la carpeta tal cual, por ejemplo con GitHub Pages. Las funciones online están apagadas hasta desplegar y configurar su API.
+Es una web estática: sirve la carpeta tal cual, por ejemplo con GitHub Pages. Las funciones online necesitan una API configurada; la clasificación pública permanece desactivada.
 
 ### Cuenta, guardado en nube y leaderboard
 
@@ -43,8 +43,10 @@ La API está en `worker/` y usa Cloudflare Workers + D1. Para configurarla:
    `npx wrangler d1 migrations apply DB --remote --config worker/wrangler.toml`
 3. Configura `ALLOWED_ORIGINS` con el origen exacto del sitio (sin ruta; por ejemplo `https://esalmeronrv.github.io`) en `worker/wrangler.toml`. Define además el secreto `IP_HASH_SECRET` con al menos 32 bytes mediante `npx wrangler secret put IP_HASH_SECRET --config worker/wrangler.toml`; créalo en un gestor de secretos o localmente y no lo subas al repositorio.
 4. Despliega con `npx wrangler deploy --config worker/wrangler.toml`. Copia el origen `workers.dev` que indique Wrangler en `src/cloud-config.js` como `API_URL` y vuelve a publicar el sitio estático.
-5. Mantén `RANKED_ENABLED = "false"` hasta medir el coste CPU de la verificación de replay en el plan de Cloudflare que vayas a usar. Al habilitarlo, cambia el valor a `"true"` y vuelve a desplegar.
+5. Mantén `RANKED_ENABLED = "false"`: la clasificación pública está desactivada y requiere más mediciones antes de considerar su habilitación.
 
-El leaderboard está apagado por defecto: la simulación local de un replay de 18.000 pasos rondó 45 ms en el entorno de desarrollo, lo que no predice el CPU de Workers ni confirma que el plan gratuito sea suficiente. No actives la clasificación para premios sin verificarlo en un Worker desplegado. Consulta [worker/README.md](worker/README.md) para el contrato, las migraciones y límites.
+El candidato actual verifica hasta 125 fotogramas por petición. En pruebas reales de Cloudflare, con bloques de 100 se observaron 25 peticiones en unos 8,3 s para una campaña y 84 en unos 48,5 s para un reto; con 125, 22 en unos 6,6 s y 70 en unos 24,2 s, respectivamente. Las latencias varían. El CPU observado por bloque fue de unos 2–3 ms en muestras básicas: no basta para asegurar que las partidas avanzadas cumplan el límite del plan Free. La clasificación pública sigue desactivada. Consulta [worker/README.md](worker/README.md) para el contrato, las migraciones y los límites.
 
-La tabla diaria y la de campaña usan UTC y permiten un intento por cuenta y día. Las partidas que ya existían pueden conservarse/sincronizarse como legado, pero no se clasifican; la campaña online autoritativa empieza desde cero para cada cuenta y nunca importa mejoras del guardado del navegador. Si dos copias locales/nube difieren, el menú pide elegir y descarga una copia local antes de restaurar la remota.
+El cliente de campaña usa segmentos del protocolo 2: guarda cada entrada antes de avanzar y conserva el bloque enviado hasta guardar juntos el nuevo cursor, el punto de control y la cola restante. Si falla la red, sigue mientras haya espacio; si el navegador no puede guardar, pausa el descenso y permite volver al menú. Al recargar se exige confirmar la misma cuenta. El navegador debe admitir Web Locks para impedir descensos simultáneos en varias pestañas. Si otro dispositivo avanzó de forma incompatible, se pausa sin fusionar ni borrar las entradas y se puede guardar una copia local para resolverlo. El resultado solo se acepta tras confirmarlo con el servidor. Los tickets de protocolo anterior no se migran. No hay un límite global de fotogramas, pero el almacenamiento del navegador y D1 son finitos; perder los datos del dispositivo impide recuperar entradas no enviadas.
+
+La tabla diaria y la de campaña usan UTC. La campaña permite tres intentos por cuenta y día y el reto, uno. Las partidas que ya existían pueden conservarse/sincronizarse como legado, pero no se clasifican; la campaña online autoritativa empieza desde cero para cada cuenta y nunca importa mejoras del guardado del navegador. Si dos copias locales/nube difieren, el menú pide elegir y descarga una copia local antes de restaurar la remota. La clasificación puede mostrar el país aproximado de conexión; se puede ocultar en los ajustes de cuenta.

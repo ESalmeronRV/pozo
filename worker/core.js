@@ -1,7 +1,7 @@
-import { createDaily, createGame, stepRanked } from '../src/game.js';
+import { createDaily, createGame, RANKED_MAX_FRAMES, stepRanked } from '../src/game.js';
 
 export const SAVE_VERSION = 1;
-export const MAX_REPLAY_FRAMES = 18_000;
+export const MAX_REPLAY_FRAMES = RANKED_MAX_FRAMES;
 
 export function isUtcDay(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

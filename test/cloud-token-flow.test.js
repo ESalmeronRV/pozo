@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CloudClient } from '../src/cloud.js';
+import { STOCK } from '../src/game.js';
 
 test('las peticiones clasificadas usan la credencial explícita, no la posterior del almacenamiento', async () => {
   const requests = [];
@@ -11,7 +12,7 @@ test('las peticiones clasificadas usan la credencial explícita, no la posterior
       replay: { maxFrames: 100 } },
     { revision: 2, state: {}, classification: 'server-authoritative' },
     { mode: 'campaign', day: '2026-12-23', classification: 'server-replayed',
-      outcome: { depth: 1, won: false, minerals: [], relics: [], bossSlain: false, frames: 1 } },
+      outcome: { depth: 1, won: false, minerals: STOCK.map(() => 0), relics: [], bossSlain: false, frames: 1 } },
   ];
   const client = new CloudClient({
     baseUrl: 'https://example.invalid',
@@ -22,7 +23,7 @@ test('las peticiones clasificadas usan la credencial explícita, no la posterior
     },
   });
   await client.getCampaignState('old-token');
-  await client.startRun('campaign', 'old-token');
+  await client.startRun('campaign', 'old-token', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
   await client.campaignAction('forge', { revision: 1 }, 'old-token');
   await client.submitReplay('123e4567-e89b-12d3-a456-426614174000', '1', 'old-token');
   assert.deepEqual(requests, Array(4).fill('Bearer old-token'));

@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import { canStartDaily, campaignStartPolicy, dailySeed, dayKey, mergeCampaignRunStatus, parseSave, rankedReplayPending, seedFor, startDaily, startRun } from '../src/save.js';
+import { canStartDaily, campaignStartPolicy, dailySeed, dayKey, mergeCampaignRunStatus, parseSave, rankedReplayPending, reconcileCampaignTicket, seedFor, startDaily, startRun } from '../src/save.js';
 import { UPGRADES } from '../src/game.js';
+import { preparePendingRankedFixture } from './ranked-ui-fixture.js';
 
-test('el reto diario local y la campaña online conservan sus entradas sin el reto online', async () => {
+test('el reto diario conserva su entrada y permite la modalidad clasificada', async () => {
   const [html, main] = await Promise.all([
     readFile(new URL('../index.html', import.meta.url), 'utf8'),
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
@@ -20,8 +21,8 @@ test('el reto diario local y la campaña online conservan sus entradas sin el re
   assert.doesNotMatch(main.match(/function startChallenge\(\) \{[\s\S]*?\n\}/)?.[0] ?? '', /cloudCampaignPending/);
   assert.match(main, /\$\('#challenge'\)\.disabled = !canStartDaily/);
   assert.match(main, /policy === 'ranked'.*startOnline\(/);
-  assert.match(main, /cloud\.startRun\(mode,\s*token\)/);
-  assert.match(main, /const mode = 'campaign'/);
+  assert.match(main, /cloud\.startRun\(mode,\s*token,\s*id,\s*\{\s*\.\.\.options,\s*protocol:\s*2\s*\}\)/);
+  assert.match(main, /arguments\[1\] === 'daily' \? 'daily' : 'campaign'/);
   assert.match(html, /data-mode="daily"/);
   assert.match(main, /cloud\.getLeaderboard\(mode/);
 });
@@ -30,8 +31,8 @@ test('los avisos del descenso online explican los fallos sin exponer términos i
   const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
 
   assert.match(main, /Esta partida ha durado demasiado para comprobar el resultado\. Puedes seguir jugando, pero no aparecerá en la clasificación\./);
-  assert.match(main, /¿Descargar los datos para poder revisar el problema\?/);
-  assert.match(main, /pozo-replay-\$\{run\.day\}\.json/);
+  assert.doesNotMatch(main, /¿Descargar los datos para poder revisar el problema\?/);
+  assert.doesNotMatch(main, /pozo-replay-\$\{run\.day\}\.json/);
   assert.match(main, /Descenso verificado:/);
   assert.doesNotMatch(main, /setOnlineStatus\(['"`][^'`]*replay|confirm\(['"`][^'`]*replay/i);
 });
@@ -44,7 +45,7 @@ test('un fallo de red tardío no sustituye un reto local ni consume un descenso'
   for (const endChallenge of [false, true, null]) {
     let rejectProbe;
     const probe = new Promise((_, reject) => { rejectProbe = reject; });
-    const save = parseSave(null);
+    const save = parseSave('{"round":1}');
     const button = {};
     const context = vm.createContext({
       Date, canStartDaily, campaignStartPolicy, dailySeed, dayKey, rankedReplayPending, seedFor, startDaily, startRun,
@@ -87,7 +88,7 @@ test('un sondeo anterior no interfiere con un inicio online pendiente, incluso s
         const button = {};
         const config = { ...save, seed: 1 };
         const context = vm.createContext({
-          Date, canStartDaily, campaignStartPolicy, dailySeed, dayKey, parseSave, rankedReplayPending, seedFor, startDaily, startRun, UPGRADES,
+          Date, canStartDaily, campaignStartPolicy, dailySeed, dayKey, parseSave, rankedReplayPending, reconcileCampaignTicket, seedFor, startDaily, startRun, UPGRADES,
           utcDayKey: () => '2026-12-23',
           $: () => button, API_URL: 'https://example.invalid',
           cloud: {
@@ -98,6 +99,8 @@ test('un sondeo anterior no interfiere con un inicio online pendiente, incluso s
           createDaily: () => ({ daily: true }), createGame: () => ({ daily: false }), createWatcher: () => ({}),
           matchMedia: () => ({ matches: true }), helmetMarks: () => 0,
           sfx() {}, setScene() {}, sceneOf() {}, showMenu() {}, refreshStart() {}, setOnlineStatus() {}, showOnlineError() {},
+          setRankedRetry() {}, credentialStorage: {}, preparePendingRanked: preparePendingRankedFixture,
+          restoreRankedGame: () => ({ daily: false }),
           menu: { classList: { remove() {} } }, touchControls: {}, main: { classList: { add() {} } },
           live: {}, performance: { now: () => 0 }, requestAnimationFrame: () => 1, frame() {},
           MAX_REPLAY_FRAMES: 100, campaignAttemptMessage: '',

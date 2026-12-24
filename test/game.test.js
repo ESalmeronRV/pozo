@@ -158,8 +158,10 @@ test('la presión gasta más aire solo por debajo del límite del traje', () => 
   assert.equal(oxygenDrain(130, 80), 2);
 });
 
-test('un descenso por día, también si se atrasa el reloj', () => {
+test('tres descensos por día, también si se atrasa el reloj', () => {
   const save = parseSave(null);
+  assert.ok(startRun(save, '2026-12-31'));
+  assert.ok(startRun(save, '2026-12-31'));
   assert.ok(startRun(save, '2026-12-31'));
   assert.ok(!startRun(save, '2026-12-31'));
   assert.ok(!startRun(save, '2026-12-30'));
@@ -269,7 +271,7 @@ test('un fallo de lectura pasajero no borra la partida guardada', () => {
   let stored = '{"minerals":[500]}';
   let broken = true;
   globalThis.localStorage = {
-    getItem() { if (broken) throw new Error('bloqueado'); return stored; },
+    getItem(key) { if (broken) throw new Error('bloqueado'); return key === 'pozo' ? stored : null; },
     setItem(_, value) { stored = value; },
   };
   assert.equal(load().minerals[0], 0);
@@ -281,7 +283,7 @@ test('un fallo de lectura pasajero no borra la partida guardada', () => {
 // Van las últimas: dejan escrita la copia en memoria de src/save.js.
 test('las reliquias se guardan sin perderse ni duplicarse, también desde dos pestañas', () => {
   let stored = '{"minerals":[2]}'; // partida anterior a las reliquias
-  globalThis.localStorage = { getItem: () => stored, setItem(_, value) { stored = value; } };
+  globalThis.localStorage = { getItem: key => key === 'pozo' ? stored : null, setItem(_, value) { stored = value; } };
   const found = relics => update(save => recordRun(save, [], [], 10, relics));
   assert.deepEqual(load().relics, []);
   found([3]);
@@ -297,7 +299,7 @@ test('las reliquias se guardan sin perderse ni duplicarse, también desde dos pe
 
 test('si falla el guardado manda la memoria, hasta que otra pestaña guarda', () => {
   let stored = '{"minerals":[2]}';
-  globalThis.localStorage = { getItem: () => stored, setItem() { throw new Error('lleno'); } };
+  globalThis.localStorage = { getItem: key => key === 'pozo' ? stored : null, setItem() { throw new Error('lleno'); } };
   const mine = () => update(save => recordRun(save, [1], [1], 10));
   mine();
   mine();

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { parseSave, campaignStartPolicy, mergeCampaignRunStatus } from '../src/save.js';
 import { UPGRADES } from '../src/game.js';
+import { preparePendingRankedFixture } from './ranked-ui-fixture.js';
 
 const source = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
 const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
@@ -66,10 +67,12 @@ test('el inicio online descarta respuestas de una sesión anterior en ambos awai
     const saved = parseSave(null);
     let ticketCalls = 0, created = 0, fallback = 0;
     const context = vm.createContext({
-      API_URL: 'https://example.invalid', campaignRunUsed: () => false, campaignStartPolicy, parseSave, UPGRADES,
+      API_URL: 'https://example.invalid', utcDayKey: () => '2026-12-23', campaignRunUsed: () => false, campaignStartPolicy, parseSave, UPGRADES,
       cloud: { getCampaignState: () => campaign.promise, startRun: () => { ticketCalls++; return ticket.promise; } },
       setOnlineStatus() {}, showOnlineError() {}, refreshStart() {}, load: () => saved,
       start: () => { fallback++; }, createGame: () => { created++; return {}; },
+      setRankedRetry() {}, credentialStorage: {}, preparePendingRanked: preparePendingRankedFixture,
+      restoreRankedGame: () => { created++; return {}; },
       createWatcher: () => ({}), enter() {}, MAX_REPLAY_FRAMES: 100, campaignAttemptMessage: '',
     });
     vm.runInContext(`let game = null, rankedRun = null, cloudCampaignPending = false, cloudAccount = {},
@@ -501,7 +504,7 @@ test('crear o enlazar no reabre una cuenta después de cambiar de sesión', asyn
           showOnlineError: () => { updates++; }, restoreCampaignState: () => { updates++; },
           offerRecoveryKey: () => { recovered++; },
         });
-        vm.runInContext(`let cloudSession = 0, accountOperation = 0, revealedKey = '';
+        vm.runInContext(`let rankedRun = null, cloudSession = 0, accountOperation = 0, revealedKey = '';
           ${part("$('#account-create')?.addEventListener", "$('#account-copy')?.addEventListener")}`, context);
         const pending = elements[`account-${action}`].handler({ preventDefault() {} });
         vm.runInContext('cloudSession++', context);

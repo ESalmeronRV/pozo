@@ -110,6 +110,28 @@ export const MINERALS = [
 export const WILD = MINERALS.length;
 export const STOCK = [...MINERALS, { name: 'Materia oscura' }];
 
+// Índices de los siete minerales, con la materia oscura por separado.
+export function normalizeDiscoveries(history, stock) {
+  const found = Array.isArray(history?.minerals) ? history.minerals : [];
+  const counts = Array.isArray(stock) ? stock : [];
+  const positive = i => Number.isSafeInteger(counts[i]) && counts[i] > 0;
+  return {
+    minerals: MINERALS.flatMap((_, i) => found.includes(i) || positive(i) ? [i] : []),
+    wild: history?.wild === true || positive(WILD),
+  };
+}
+
+export function mergeDiscoveries(...histories) {
+  const normalized = histories.map(history => normalizeDiscoveries(history));
+  return {
+    minerals: MINERALS.flatMap((_, i) => normalized.some(history => history.minerals.includes(i)) ? [i] : []),
+    wild: normalized.some(history => history.wild),
+  };
+}
+
+export const dailyUnlocked = save =>
+  save?.sealed === true || (Number.isSafeInteger(save?.round) && save.round > 0);
+
 const LEVELS_PER_TIER = 2;
 const RARITY = 1.6; // cuánto más sale cada mineral que el anterior, donde ya aparecen ambos
 
@@ -137,12 +159,14 @@ const oreChance = depth => {
 };
 
 function mulberry32(seed) {
-  return () => {
+  const random = () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+  random.state = () => seed;
+  return random;
 }
 
 // En cada zona, la siguiente reliquia sin encontrar: a qué profundidad y en qué hueco del suelo.
@@ -267,8 +291,12 @@ function generateFloor(g) {
   if (room && row < BOSS_ROW && g.nextRow > BOSS_ROW - room) g.nextRow = BOSS_ROW;
 }
 
-const collides = g =>
-  [-HALF_W, HALF_W].some(dx => [-HALF_H, HALF_H].some(dy => tileAt(g, g.x + dx, g.y + dy)));
+function collides(g) {
+  const left = Math.floor((g.x - HALF_W) / TILE), right = Math.floor((g.x + HALF_W) / TILE);
+  const top = g.rows.get(Math.floor((g.y - HALF_H) / TILE));
+  const bottom = g.rows.get(Math.floor((g.y + HALF_H) / TILE));
+  return Boolean(top?.[left] || bottom?.[left] || top?.[right] || bottom?.[right]);
+}
 
 function movePlayer(g, dt) {
   const gap = 0.01;
@@ -329,14 +357,16 @@ function moveEnemy(g, e, dt) {
     e.stun -= dt;
     return;
   }
-  if (!e.flies && !tileAt(g, e.x, e.y + ENEMY_R + 1)) {
+  // El suelo no cambia entre comprobar los pies y el borde hacia el que anda.
+  const ground = e.flies ? null : g.rows.get(Math.floor((e.y + ENEMY_R + 1) / TILE));
+  if (!e.flies && !ground?.[Math.floor(e.x / TILE)]) {
     e.y += MAX_FALL * dt;
     const below = e.y + ENEMY_R + 1;
     if (tileAt(g, e.x, below)) e.y = Math.floor(below / TILE) * TILE - ENEMY_R;
     return;
   }
   const ahead = e.x + e.dir * (ENEMY_R + e.speed * dt);
-  const blocked = ahead < 0 || ahead >= WIDTH || (!e.flies && !tileAt(g, ahead, e.y + ENEMY_R + 1));
+  const blocked = ahead < 0 || ahead >= WIDTH || (!e.flies && !ground?.[Math.floor(ahead / TILE)]);
   if (blocked) e.dir = -e.dir;
   else e.x += e.dir * e.speed * dt;
 }
@@ -353,24 +383,30 @@ function hurt(g, y) {
 const breathe = (g, air) => { g.oxygen = Math.min(g.stats.tank, g.oxygen + air); };
 
 function touchEnemies(g, feetBefore, falling) {
-  g.enemies = g.enemies.filter(e => {
-    if (Math.abs(e.x - g.x) > ENEMY_R + HALF_W || Math.abs(e.y - g.y) > ENEMY_R + HALF_H) return true;
+  const survivors = [];
+  for (const e of g.enemies) {
+    if (Math.abs(e.x - g.x) > ENEMY_R + HALF_W || Math.abs(e.y - g.y) > ENEMY_R + HALF_H) {
+      survivors.push(e);
+      continue;
+    }
     if (falling && feetBefore <= e.y) {
       g.vy = -BOUNCE;
       if (e.armor && !g.breaker) {
         e.armor = false;
         e.stun = STUN;
         g.cracks++;
-        return true;
+        survivors.push(e);
+        continue;
       }
       collect(g, newestAt(depthAt(e.y)), richness(depthAt(e.y)));
       g.stomps++;
       breathe(g, g.stompAir);
-      return false;
+      continue;
     }
     if (!(e.stun > 0)) hurt(g, e.y);
-    return true;
-  });
+    survivors.push(e);
+  }
+  g.enemies = survivors;
 }
 
 // Tira del minero hacia un punto, más cuanto más cerca. Nunca puede con la gravedad.
@@ -514,4 +550,137 @@ export function step(g, input, viewHeight = 800) {
 // La simulación clasificada usa siempre el mismo horizonte, sin depender del viewport del cliente.
 export function stepRanked(g, input) {
   return step(g, input, RANKED_VIEW);
+}
+
+// Solo para puntos de control autoritativos del servidor; nunca confiar en uno del cliente.
+export function rankedCheckpoint(g) {
+  let miningAt = null;
+  for (const [row, tiles] of g.rows) {
+    const col = tiles.indexOf(g.mining);
+    if (g.mining && col !== -1) { miningAt = [row, col]; break; }
+  }
+  return JSON.stringify({
+    version: RANKED_REPLAY_VERSION,
+    game: { ...g, rng: undefined, luck: undefined, rows: [...g.rows] },
+    rng: g.rng.state(),
+    luck: g.luck.state(),
+    miningAt,
+  }, (_, value) => typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0))
+    ? { $pozoNumber: Object.is(value, -0) ? '-0' : String(value) } : value);
+}
+
+export function restoreRankedCheckpoint(checkpoint) {
+  const reviveNumber = (_, value) => {
+    if (value && typeof value === 'object' && Object.keys(value).length === 1 && '$pozoNumber' in value) {
+      return value.$pozoNumber === '-0' ? -0 : Number(value.$pozoNumber);
+    }
+    return value;
+  };
+  // El formato habitual no contiene números especiales: evita visitar cada
+  // propiedad. También se usa el reviver si el nombre llegó escapado en JSON.
+  const needsReviver = typeof checkpoint !== 'string'
+    || checkpoint.includes('$pozoNumber') || checkpoint.includes('\\u');
+  const saved = needsReviver ? JSON.parse(checkpoint, reviveNumber) : JSON.parse(checkpoint);
+  if (saved.version !== RANKED_REPLAY_VERSION) throw new Error('invalid_checkpoint');
+  const g = saved.game;
+  g.rows = new Map(g.rows);
+  g.rng = mulberry32(saved.rng);
+  g.luck = mulberry32(saved.luck);
+  if (saved.miningAt) g.mining = g.rows.get(saved.miningAt[0])[saved.miningAt[1]];
+  return g;
+}
+
+// El límite es por petición, no por partida. Solo el servidor suministra checkpoint.
+export const RANKED_BLOCK_FRAMES = 125;
+export const RANKED_MAX_FRAMES = 18_000;
+// Incrementar ante cualquier cambio de reglas que altere la simulación clasificada.
+export const RANKED_REPLAY_VERSION = 1;
+
+function rankedGame(mode, config) {
+  if (config && Number.isSafeInteger(config.seed) && mode === 'daily') return createDaily(config.seed);
+  if (config && Number.isSafeInteger(config.seed) && mode === 'campaign'
+    && config.levels && Number.isSafeInteger(config.round)) {
+    return createGame(config.seed, config.levels, config.relics, config);
+  }
+  throw new Error('invalid_run');
+}
+
+// Los segmentos nuevos completos amortizan el coste de cada escritura en D1.
+export function validRankedSegmentLength(inputs, final) {
+  return typeof inputs === 'string' && typeof final === 'boolean'
+    && inputs.length >= 1 && inputs.length <= RANKED_BLOCK_FRAMES
+    && (final || inputs.length === RANKED_BLOCK_FRAMES);
+}
+
+// El checkpoint procede exclusivamente del servidor; el cliente solo aporta entradas.
+export function replayRankedSegment(mode, config, inputs, checkpoint = null, final = false) {
+  if (!validRankedSegmentLength(inputs, final) || /[^0-7]/.test(inputs)) throw new Error('invalid_replay');
+  const game = checkpoint === null ? rankedGame(mode, config) : restoreRankedCheckpoint(checkpoint);
+  for (const digit of inputs) {
+    if (game.over) throw new Error('replay_after_game_over');
+    const mask = Number(digit);
+    stepRanked(game, { left: Boolean(mask & 1), right: Boolean(mask & 2), jet: Boolean(mask & 4) });
+  }
+  if (final && !game.over) throw new Error('replay_incomplete');
+  if (!final && game.over) throw new Error('replay_requires_final');
+  if (!game.over) return { checkpoint: rankedCheckpoint(game) };
+  return { outcome: {
+    depth: game.depth, won: game.won, minerals: [...game.minerals], relics: [...game.relics],
+    bossSlain: Boolean(game.bossDown),
+  } };
+}
+
+// Para recuperar la interfaz local: el Worker siempre reconstruye por su cuenta.
+export function restoreRankedGame(mode, config, replay) {
+  if (typeof replay !== 'string' || replay.length > RANKED_MAX_FRAMES || /[^0-7]/.test(replay)) {
+    throw new Error('invalid_replay');
+  }
+  const game = rankedGame(mode, config);
+  for (const digit of replay) {
+    if (game.over) throw new Error('replay_after_game_over');
+    const mask = Number(digit);
+    stepRanked(game, { left: Boolean(mask & 1), right: Boolean(mask & 2), jet: Boolean(mask & 4) });
+  }
+  return game;
+}
+
+// La copia local sirve solo para continuar la interfaz; el resultado sigue siendo del servidor.
+export function restoreSegmentedRankedGame(mode, config, checkpoint, inputs) {
+  if (typeof inputs !== 'string' || /[^0-7]/.test(inputs)) throw new Error('invalid_replay');
+  const game = checkpoint === null ? rankedGame(mode, config) : restoreRankedCheckpoint(checkpoint);
+  for (const digit of inputs) {
+    if (game.over) throw new Error('replay_after_game_over');
+    const mask = Number(digit);
+    stepRanked(game, { left: Boolean(mask & 1), right: Boolean(mask & 2), jet: Boolean(mask & 4) });
+  }
+  return game;
+}
+
+export function replayRankedBlock(mode, config, replay, offset = 0, checkpoint = null) {
+  if (typeof replay !== 'string' || replay.length < 1 || replay.length > RANKED_MAX_FRAMES || /[^0-7]/.test(replay)) {
+    throw new Error('invalid_replay');
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset >= replay.length || (offset === 0) !== (checkpoint === null)) {
+    throw new Error('invalid_checkpoint');
+  }
+  let g;
+  if (checkpoint !== null) {
+    g = restoreRankedCheckpoint(checkpoint);
+  } else {
+    g = rankedGame(mode, config);
+  }
+  const end = Math.min(offset + RANKED_BLOCK_FRAMES, replay.length);
+  for (let frame = offset; frame < end; frame++) {
+    if (g.over) throw new Error('replay_after_game_over');
+    const mask = Number(replay[frame]);
+    stepRanked(g, { left: Boolean(mask & 1), right: Boolean(mask & 2), jet: Boolean(mask & 4) });
+  }
+  if (g.over && end !== replay.length) throw new Error('replay_after_game_over');
+  if (end === replay.length && !g.over) throw new Error('replay_incomplete');
+  return g.over
+    ? { frames: end, outcome: {
+      depth: g.depth, won: g.won, minerals: [...g.minerals], relics: [...g.relics],
+      bossSlain: Boolean(g.bossDown), frames: end,
+    } }
+    : { frames: end, checkpoint: rankedCheckpoint(g) };
 }

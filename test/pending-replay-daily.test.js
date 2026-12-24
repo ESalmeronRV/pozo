@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import {
-  canPlayDaily, canStartDaily, dailySeed, dayKey, parseSave, rankedReplayPending, recordDaily, shownMark, startDaily, utcDayKey,
+  canPlayDaily, canStartDaily, dailySeed, dayKey, parseSave, rankedReplayPending, rankedVerificationNotice, recordDaily, shownMark, startDaily, utcDayKey,
 } from '../src/save.js';
 
 test('un replay sin credencial no impide ni contamina el reto diario local', async () => {
   const source = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
   const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
-  const save = parseSave(null), elements = {}, marks = [{ classList: { toggle() {} } }, { classList: { toggle() {} } }];
+  const save = parseSave('{"round":1}'), elements = {}, marks = [{ classList: { toggle() {} } }, { classList: { toggle() {} } }];
   let sends = 0, rankedSteps = 0;
   const context = vm.createContext({
-    Date, canPlayDaily, canStartDaily, dailySeed, dayKey, rankedReplayPending, recordDaily, shownMark, startDaily, utcDayKey,
+    Date, canPlayDaily, canStartDaily, dailySeed, dayKey, rankedReplayPending, rankedVerificationNotice, recordDaily, shownMark, startDaily, utcDayKey,
     $: selector => elements[selector] ??= { firstChild: {}, classList: { add() {}, remove() {} }, scrollIntoView() {} },
     document: { querySelectorAll: () => marks },
     API_URL: 'https://example.invalid', DAILY_LIMIT: true, challengeIcons: ['open', 'wait'],
@@ -26,13 +26,15 @@ test('un replay sin credencial no impide ni contamina el reto diario local', asy
         if (sends === 1) return Promise.reject({ status: 401 });
         return Promise.resolve({ classification: 'server-replayed', mode: 'campaign', day: '2026-12-23', outcome: { depth: 10 } });
       },
+      getAccount: async () => ({ id: 'A' }),
       getCampaignState: async () => ({}),
     },
     readInput: () => ({ left: true }), step: game => { game.depth = 7; },
     stepRanked: () => { rankedSteps++; },
     bossAwake: () => false, doorNear: () => 0, setDoor() {}, draw() {}, setScene() {},
     sfx() {}, sceneOf() {}, enter() {}, showMenu() {}, refreshLeaderboard: async () => {},
-    setOnlineStatus() {}, requestAnimationFrame: () => 1, setTimeout() {},
+    setOnlineStatus() {}, setRankedRetry() {}, errorText: () => 'Llave rechazada',
+    requestAnimationFrame: () => 1, setTimeout() {},
     menu: { classList: { add() {} } }, main: { classList: { remove() {} } }, touchControls: {}, live: {},
   });
 
@@ -40,10 +42,10 @@ test('un replay sin credencial no impide ni contamina el reto diario local', asy
     for (const changeSession of [false, true]) {
     const source = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
     const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
-    const save = parseSave(null), elements = {}, marks = [{ classList: { toggle() {} } }, { classList: { toggle() {} } }];
+    const save = parseSave('{"round":1}'), elements = {}, marks = [{ classList: { toggle() {} } }, { classList: { toggle() {} } }];
     let sends = 0, rankedSteps = 0;
     const context = vm.createContext({
-      Date, canPlayDaily, canStartDaily, dailySeed, dayKey, rankedReplayPending, recordDaily, shownMark, startDaily, utcDayKey,
+      Date, canPlayDaily, canStartDaily, dailySeed, dayKey, rankedReplayPending, rankedVerificationNotice, recordDaily, shownMark, startDaily, utcDayKey,
       $: selector => elements[selector] ??= { firstChild: {}, classList: { add() {}, remove() {} }, scrollIntoView() {} },
       document: { querySelectorAll: () => marks },
       API_URL: 'https://example.invalid', DAILY_LIMIT: true, challengeIcons: ['open', 'wait'],
@@ -125,7 +127,7 @@ test('un replay sin credencial no impide ni contamina el reto diario local', asy
   assert.equal(save.daily.today, 7);
   assert.equal(sends, 1);
 
-  vm.runInContext('resumeRankedForAccount(cloudAccount)', context);
+  await vm.runInContext('retryRankedForAccount(cloudAccount)', context);
   assert.equal(sends, 1, 'la verificación espera al final del reto');
   vm.runInContext("game = null; returnToMenu()", context);
   await new Promise(resolve => setImmediate(resolve));

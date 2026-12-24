@@ -1,10 +1,12 @@
 import { API_URL } from './cloud-config.js';
+import { RANKED_MAX_FRAMES, RANKED_BLOCK_FRAMES, validRankedSegmentLength } from './game.js';
+import { validRankedLoot } from './save.js';
 
 export const CREDENTIAL_KEY = 'pozo.cloud.credential';
 const CREDENTIAL_LOCK = 'pozo.cloud.credential.write';
 const SAVE_VERSION = 1;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-export const MAX_REPLAY_FRAMES = 18_000;
+export const MAX_REPLAY_FRAMES = RANKED_MAX_FRAMES;
 
 function validDay(value) {
   if (typeof value !== 'string' || !DAY.test(value)) return false;
@@ -32,6 +34,8 @@ function revision(value) {
 
 function account(value, { saveVersion = false } = {}) {
   if (!object(value) || typeof value.id !== 'string' || typeof value.alias !== 'string' || !revision(value.revision)
+    || (value.country !== undefined && value.country !== null && !/^[A-Z]{2}$/.test(value.country))
+    || (value.showCountry !== undefined && typeof value.showCountry !== 'boolean')
     || (saveVersion && value.saveVersion !== SAVE_VERSION)) {
     throw new CloudError('invalid_response');
   }
@@ -48,11 +52,14 @@ function parseSaveResponse(data) {
   return data;
 }
 
-function parseRunResponse(data, mode) {
+function parseRunResponse(data, mode, protocol = 1) {
   if (!object(data) || typeof data.runId !== 'string' || !/^[\da-f-]+$/i.test(data.runId)
     || data.mode !== mode || !validDay(data.day)
     || !object(data.config) || !Number.isSafeInteger(data.config.seed)
-    || !object(data.replay) || !Number.isSafeInteger(data.replay.maxFrames) || data.replay.maxFrames < 1) {
+    || (protocol === 2 && !revision(data.generation))
+    || !object(data.replay) || (protocol === 2
+      ? data.replay.protocol !== 2 || data.replay.maxSegmentFrames !== RANKED_BLOCK_FRAMES
+      : !Number.isSafeInteger(data.replay.maxFrames) || data.replay.maxFrames < 1)) {
     throw new CloudError('invalid_response');
   }
   if (mode === 'campaign'
@@ -65,8 +72,18 @@ function parseRunResponse(data, mode) {
   return data;
 }
 
+function validOutcome(value, frames) {
+  return object(value) && Number.isSafeInteger(value.depth) && value.depth >= 0
+    && typeof value.won === 'boolean' && validRankedLoot(value)
+    && typeof value.bossSlain === 'boolean' && value.frames === frames;
+}
+
 function parseRunStatus(data, mode) {
-  if (!object(data) || data.mode !== mode || !validDay(data.day) || typeof data.used !== 'boolean') {
+  const limit = mode === 'campaign' ? 3 : 1;
+  const hasCounts = data?.attempts !== undefined || data?.limit !== undefined;
+  if (!object(data) || data.mode !== mode || !validDay(data.day) || typeof data.used !== 'boolean'
+    || (data.generation !== undefined && !revision(data.generation))
+    || (hasCounts && (!revision(data.attempts) || data.limit !== limit || data.used !== (data.attempts >= limit)))) {
     throw new CloudError('invalid_response');
   }
   return data;
@@ -139,14 +156,16 @@ export class CredentialStore {
 }
 
 export class CloudClient {
-  constructor({ baseUrl = API_URL, fetchImpl = globalThis.fetch, storage, locks, rotationTimeoutMs = 15_000 } = {}) {
+  constructor({ baseUrl = API_URL, fetchImpl = globalThis.fetch, storage, locks, rotationTimeoutMs = 15_000, segmentTimeoutMs = 15_000, statusTimeoutMs = 15_000 } = {}) {
     this.baseUrl = baseUrl;
     this.fetchImpl = fetchImpl;
     this.rotationTimeoutMs = rotationTimeoutMs;
+    this.segmentTimeoutMs = segmentTimeoutMs;
+    this.statusTimeoutMs = statusTimeoutMs;
     this.credentials = new CredentialStore(storage, locks);
   }
 
-  async request(path, { method = 'GET', body, token, auth = true } = {}) {
+  async request(path, { method = 'GET', body, token, auth = true, timeoutMs = 0 } = {}) {
     const base = typeof this.baseUrl === 'string' ? this.baseUrl.trim().replace(/\/+$/, '') : '';
     if (!base) throw new CloudError('url_not_configured');
     let parsed;
@@ -173,24 +192,39 @@ export class CloudClient {
       headers.Authorization = `Bearer ${apiKey}`;
     }
 
+    const controller = timeoutMs > 0 ? new AbortController() : null;
+    let timer;
+    const timeout = controller ? new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new CloudError('network_error'));
+      }, timeoutMs);
+    }) : null;
+    const timed = promise => timeout ? Promise.race([promise, timeout]) : promise;
     let response;
     try {
-      response = await Reflect.apply(this.fetchImpl, globalThis, [`${base}${path}`, {
+      response = await timed(Reflect.apply(this.fetchImpl, globalThis, [`${base}${path}`, {
         method,
         headers,
+        ...(controller ? { signal: controller.signal } : {}),
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }]);
+      }]));
     } catch (cause) {
+      clearTimeout(timer);
       throw new CloudError('network_error', { cause });
     }
 
     let data;
     try {
-      const text = await response.text();
+      const text = await timed(response.text());
       data = JSON.parse(text);
       if (!object(data)) throw new Error('not_an_object');
     } catch (cause) {
+      if (cause instanceof CloudError && cause.code === 'network_error') throw cause;
+      if (controller?.signal.aborted) throw new CloudError('network_error', { cause });
       throw new CloudError('invalid_response', { status: response.status, cause });
+    } finally {
+      clearTimeout(timer);
     }
     if (!response.ok) {
       const code = typeof data.error === 'string' ? data.error : 'http_error';
@@ -308,6 +342,14 @@ export class CloudClient {
     return account(data.account);
   }
 
+  async updateCountryVisibility(showCountry, token) {
+    if (typeof showCountry !== 'boolean') throw new CloudError('invalid_show_country');
+    const data = await this.request('/api/account', { method: 'PATCH', body: { showCountry }, token });
+    const result = account(data.account);
+    if (typeof result.showCountry !== 'boolean') throw new CloudError('invalid_response');
+    return result;
+  }
+
   async getSave(token) {
     return parseSaveResponse(await this.request('/api/save', { token }));
   }
@@ -326,11 +368,22 @@ export class CloudClient {
   }
 
   async getCampaignState(token) {
-    const data = await this.request('/api/campaign/state', { ...(token ? { token } : {}) });
-    if (!object(data) || !revision(data.revision) || !object(data.state)
+    const data = await this.request('/api/campaign/state', { ...(token ? { token } : {}), timeoutMs: this.statusTimeoutMs });
+    if (!object(data) || !revision(data.revision) || (data.generation !== undefined && !revision(data.generation)) || !object(data.state)
       || data.classification !== 'server-authoritative') {
       throw new CloudError('invalid_response');
     }
+    return data;
+  }
+
+  async resetCampaign({ requestId, revision: currentRevision, generation }, token) {
+    if (typeof requestId !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)
+      || !revision(currentRevision) || !revision(generation)) throw new CloudError('invalid_reset');
+    const data = await this.request('/api/campaign/reset', {
+      method: 'POST', body: { requestId, revision: currentRevision, generation }, token,
+    });
+    if (!object(data) || data.generation !== generation + 1) throw new CloudError('invalid_response');
     return data;
   }
 
@@ -348,29 +401,77 @@ export class CloudClient {
     return data;
   }
 
-  async startRun(mode, token) {
+  async startRun(mode, token, requestId, { resume = false, protocol = 1 } = {}) {
     if (!['daily', 'campaign'].includes(mode)) throw new CloudError('invalid_mode');
-    return parseRunResponse(await this.request('/api/runs', { method: 'POST', body: { mode }, token }), mode);
+    if (typeof requestId !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+      throw new CloudError('invalid_request_id');
+    }
+    if (typeof resume !== 'boolean') throw new CloudError('invalid_resume');
+    if (![1, 2].includes(protocol)) throw new CloudError('replay_protocol_unavailable');
+    return parseRunResponse(await this.request('/api/runs', {
+      method: 'POST', body: { mode, requestId, ...(protocol === 2 ? { protocol } : {}), ...(resume ? { resume: true } : {}) }, token,
+    }), mode, protocol);
+  }
+
+  async getRankedSegments(runId, token) {
+    if (typeof runId !== 'string' || !/^[\da-f-]+$/i.test(runId)) throw new CloudError('invalid_request_id');
+    const data = await this.request(`/api/runs/${runId}/segments`, { token, timeoutMs: this.segmentTimeoutMs });
+    if (!object(data) || !['daily', 'campaign'].includes(data.mode) || !validDay(data.day)
+      || !revision(data.offset) || !(data.checkpoint === null || typeof data.checkpoint === 'string')
+      || !(data.outcome === null || validOutcome(data.outcome, data.offset))
+      || (data.outcome !== null && data.checkpoint !== null)) throw new CloudError('invalid_response');
+    return data;
+  }
+
+  async postRankedSegment(runId, segment, token) {
+    if (typeof runId !== 'string' || !/^[\da-f-]+$/i.test(runId) || !object(segment)
+      || !revision(segment.offset) || !validRankedSegmentLength(segment.inputs, segment.final)
+      || /[^0-7]/.test(segment.inputs) || !Number.isSafeInteger(segment.offset + segment.inputs.length)) {
+      throw new CloudError('invalid_replay');
+    }
+    const data = await this.request(`/api/runs/${runId}/segments`, { method: 'POST', body: segment, token, timeoutMs: this.segmentTimeoutMs });
+    const end = segment.offset + segment.inputs.length;
+    if (!object(data) || !['daily', 'campaign'].includes(data.mode) || !validDay(data.day)
+      || data.offset !== segment.offset || data.nextOffset !== end
+      || data.classification !== (segment.final ? 'server-replayed' : 'segment-verified')
+      || (segment.final && !validOutcome(data.outcome, end))) throw new CloudError('invalid_response');
+    return data;
   }
 
   async getRunStatus(mode, token) {
     if (!['daily', 'campaign'].includes(mode)) throw new CloudError('invalid_mode');
     const query = new URLSearchParams({ mode });
-    const data = await this.request(`/api/runs/status?${query}`, { ...(token ? { token } : {}) });
+    const data = await this.request(`/api/runs/status?${query}`, { ...(token ? { token } : {}), timeoutMs: this.statusTimeoutMs });
     return parseRunStatus(data, mode);
   }
 
-  async submitReplay(runId, replay, token) {
+  async submitReplay(runId, replay, token, onProgress = () => {}) {
     if (typeof runId !== 'string' || !/^[\da-f-]+$/i.test(runId)
       || typeof replay !== 'string' || !replay.length || replay.length > MAX_REPLAY_FRAMES || /[^0-7]/.test(replay)) {
       throw new CloudError('invalid_replay');
     }
-    const data = await this.request(`/api/runs/${runId}/replay`, { method: 'POST', body: { replay }, token });
+    let data, previous = 0, mode, day;
+    do {
+      data = await this.request(`/api/runs/${runId}/replay`, { method: 'POST', body: { replay }, token });
+      if (!object(data) || !['daily', 'campaign'].includes(data.mode) || !validDay(data.day)
+        || (mode !== undefined && (data.mode !== mode || data.day !== day))) throw new CloudError('invalid_response');
+      mode = data.mode;
+      day = data.day;
+      if (data.classification === 'replay-verifying') {
+        if (!Number.isSafeInteger(data.verifiedFrames) || data.verifiedFrames <= previous
+          || data.verifiedFrames >= replay.length || data.totalFrames !== replay.length) {
+          throw new CloudError('invalid_response');
+        }
+        previous = data.verifiedFrames;
+        onProgress(previous);
+      }
+    } while (data.classification === 'replay-verifying');
     if (!object(data) || !['daily', 'campaign'].includes(data.mode) || !validDay(data.day)
       || !object(data.outcome) || !Number.isSafeInteger(data.outcome.depth) || data.outcome.depth < 0
-      || typeof data.outcome.won !== 'boolean' || !Array.isArray(data.outcome.minerals)
-      || !Array.isArray(data.outcome.relics) || typeof data.outcome.bossSlain !== 'boolean'
-      || !Number.isSafeInteger(data.outcome.frames) || data.outcome.frames < 1
+      || typeof data.outcome.won !== 'boolean' || !validRankedLoot(data.outcome)
+      || typeof data.outcome.bossSlain !== 'boolean'
+      || data.outcome.frames !== replay.length
       || data.classification !== 'server-replayed') {
       throw new CloudError('invalid_response');
     }
@@ -385,7 +486,8 @@ export class CloudClient {
     const data = await this.request(`/api/leaderboard?${query}`, { auth: false });
     if (!object(data) || data.mode !== mode || !validDay(data.day) || !Array.isArray(data.entries)
       || data.entries.some(entry => !object(entry) || typeof entry.id !== 'string'
-        || typeof entry.alias !== 'string' || !Number.isSafeInteger(entry.depth) || typeof entry.updatedAt !== 'string')) {
+        || typeof entry.alias !== 'string' || !Number.isSafeInteger(entry.depth) || typeof entry.updatedAt !== 'string'
+        || (entry.country !== undefined && entry.country !== null && !/^[A-Z]{2}$/.test(entry.country)))) {
       throw new CloudError('invalid_response');
     }
     return data;

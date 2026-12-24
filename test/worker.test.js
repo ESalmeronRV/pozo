@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { allowedOrigin, isUtcDay, simulateReplay } from '../worker/core.js';
-import { createDaily, createGame, RANKED_VIEW, step, stepRanked, UPGRADES } from '../src/game.js';
+import { createDaily, createGame, RANKED_BLOCK_FRAMES, RANKED_VIEW, step, stepRanked, UPGRADES } from '../src/game.js';
 import { canPlayDaily, dailySeed, dayKey, nextRunAt, parseSave, startDaily, startRun } from '../src/save.js';
+import { fixture as blockFixture, finish as finishBlocks } from './replay-block-fixture.js';
 
 test('CORS accepts exact configured origins only', () => {
   const allowlist = 'https://pozo.example, https://user.github.io';
@@ -338,7 +339,7 @@ test('POST /api/runs authenticates before creating a daily attempt', async () =>
     revision: 0,
     save_version: 1,
     legacy_save_json: null,
-    server_state_json: '{}',
+    server_state_json: '{"round":1}',
     state_revision: 0,
   };
   let insertedRun = false;
@@ -349,8 +350,9 @@ test('POST /api/runs authenticates before creating a daily attempt', async () =>
           return {
             async first() {
               if (sql.includes('FROM accounts WHERE token_hash')) return account;
+              if (sql.includes('progress_generation <>')) return null;
               assert.match(sql, /INSERT INTO runs/);
-              assert.match(sql, /ON CONFLICT \(user_id, day_utc, mode\) DO NOTHING RETURNING id/);
+              assert.match(sql, /ON CONFLICT DO NOTHING RETURNING id/);
               assert.equal(values[2], 'daily');
               insertedRun = true;
               return { id: values[0] };
@@ -363,7 +365,7 @@ test('POST /api/runs authenticates before creating a daily attempt', async () =>
   const request = () => new Request('https://api.test/api/runs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode: 'daily' }),
+    body: JSON.stringify({ mode: 'daily', requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', protocol: 2 }),
   });
 
   const unauthenticated = await worker.fetch(request(), { DB: database });
@@ -373,7 +375,7 @@ test('POST /api/runs authenticates before creating a daily attempt', async () =>
   const authenticated = await worker.fetch(new Request('https://api.test/api/runs', {
     method: 'POST',
     headers: { Authorization: 'Bearer test-key', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode: 'daily' }),
+    body: JSON.stringify({ mode: 'daily', requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', protocol: 2 }),
   }), { DB: database, RANKED_ENABLED: 'true' });
   assert.equal(authenticated.status, 201);
   const body = await authenticated.json();
@@ -391,8 +393,10 @@ test('POST /api/runs distinguishes a duplicate attempt from database failure', a
     revision: 0,
     save_version: 1,
     legacy_save_json: null,
-    server_state_json: '{}',
+    server_state_json: '{"round":1}',
     state_revision: 0,
+    token_hash: 'test-hash',
+    credential_generation: 0,
   };
   const request = () => new Request('https://api.test/api/runs', {
     method: 'POST',
@@ -400,7 +404,7 @@ test('POST /api/runs distinguishes a duplicate attempt from database failure', a
       Authorization: 'Bearer test-key',
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ mode: 'daily' }),
+    body: JSON.stringify({ mode: 'daily', requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', protocol: 2 }),
   });
   const database = insertResult => ({
     prepare(sql) {
@@ -409,6 +413,11 @@ test('POST /api/runs distinguishes a duplicate attempt from database failure', a
           return {
             async first() {
               if (sql.includes('FROM accounts WHERE token_hash')) return account;
+              if (sql.includes('SELECT token_hash, credential_generation FROM accounts')) {
+                return { token_hash: account.token_hash, credential_generation: account.credential_generation };
+              }
+              if (sql.includes('FROM runs WHERE id = ? AND user_id = ?')) return null;
+              if (sql.includes('SELECT state_revision FROM accounts')) return { state_revision: account.state_revision };
               assert.match(sql, /INSERT INTO runs/);
               if (insertResult instanceof Error) throw insertResult;
               return insertResult;
@@ -487,214 +496,36 @@ test('same campaign parameters and frame replay produce identical server outcome
 });
 
 test('only the campaign replay that wins the state CAS can be completed or ranked', async () => {
-  const levels = Object.fromEntries(Object.entries(UPGRADES).map(([id]) => [id, 0]));
-  const config = { seed: 1234, levels, relics: [], round: 0, seal: false, open: false, gifts: [], lift: false };
-  const game = createGame(config.seed, levels);
-  const frames = [];
-  while (!game.over && frames.length < 5000) {
-    frames.push('0');
-    step(game, {});
+  const { sql, db, submit, replay } = await blockFixture('campaign');
+  const first = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const second = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  sql.prepare(`INSERT INTO runs (id, user_id, mode, day_utc, seed, config_json, state_revision, created_at, protocol_version)
+    SELECT ?, user_id, mode, '2026-01-02', seed, config_json, state_revision, created_at, 2 FROM runs WHERE id = ?`).run(second, first);
+  while (sql.prepare('SELECT verified_frames FROM runs WHERE id = ?').get(first).verified_frames + RANKED_BLOCK_FRAMES < replay.length) {
+    assert.equal((await submit(replay, first)).status, 202);
+    assert.equal((await submit(replay, second)).status, 202);
   }
-  assert.ok(game.over);
-  const replay = frames.join('');
-  const account = {
-    id: 'internal-id',
-    public_id: 'public-id',
-    alias: 'Miner',
-    revision: 0,
-    save_version: 1,
-    legacy_save_json: null,
-    server_state_json: '{}',
-    state_revision: 0,
-    campaign_state_run_id: null,
-  };
-  const runs = new Map([
-    ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', {
-      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', mode: 'campaign', day_utc: '2026-12-22',
-      config_json: JSON.stringify(config), state_revision: 0, completed_at: null,
-    }],
-    ['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', {
-      id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', mode: 'campaign', day_utc: '2026-12-23',
-      config_json: JSON.stringify(config), state_revision: 0, completed_at: null,
-    }],
-  ]);
-  const leaderboard = [];
-  let waitingBatches = 0;
-  let releaseBatches;
-  const bothBatches = new Promise(resolve => { releaseBatches = resolve; });
-  const database = {
-    prepare(sql) {
-      return {
-        bind(...values) {
-          return {
-            async first() {
-              if (sql.includes('FROM accounts WHERE token_hash')) return { ...account };
-              if (sql.includes('FROM runs WHERE id = ? AND user_id = ?')) return runs.get(values[0]) || null;
-              throw new Error(`unexpected first query: ${sql}`);
-            },
-            sql,
-            values,
-          };
-        },
-      };
-    },
-    async batch(statements) {
-      waitingBatches++;
-      if (waitingBatches === 2) releaseBatches();
-      await bothBatches;
-
-      const [stateWrite, runWrite, leaderboardWrite] = statements;
-      assert.match(stateWrite.sql, /campaign_state_run_id = \?/);
-      const [stateJson, casRunId, accountId, expectedRevision] = stateWrite.values;
-      assert.equal(accountId, account.id);
-      let stateChanged = false;
-      if (account.state_revision === expectedRevision) {
-        account.server_state_json = stateJson;
-        account.state_revision++;
-        account.campaign_state_run_id = casRunId;
-        stateChanged = true;
-      }
-
-      assert.match(runWrite.sql, /campaign_state_run_id = \?/);
-      const [submittedReplay, outcomeJson, replayHash, completedAt, runId, gateAccountId, gateRevision, gateRunId] = runWrite.values;
-      const run = runs.get(runId);
-      const runChanged = Boolean(
-        run && !run.completed_at && gateAccountId === account.id
-        && account.state_revision === gateRevision && account.campaign_state_run_id === gateRunId
-        && gateRunId === runId && stateChanged,
-      );
-      if (runChanged) Object.assign(run, {
-        replay: submittedReplay, outcome_json: outcomeJson, replay_hash: replayHash, completed_at: completedAt,
-      });
-      if (runChanged) leaderboard.push(leaderboardWrite.values);
-      return [
-        { meta: { changes: stateChanged ? 1 : 0 } },
-        { meta: { changes: runChanged ? 1 : 0 } },
-        { meta: { changes: runChanged ? 1 : 0 } },
-      ];
-    },
-  };
-  const submit = runId => worker.fetch(new Request(`https://api.test/api/runs/${runId}/replay`, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer test-key', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ replay }),
-  }), { DB: database, RANKED_ENABLED: 'true' });
-
-  const responses = await Promise.all([
-    submit('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
-    submit('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
-  ]);
+  db.raceNextReads();
+  const responses = await Promise.all([submit(replay, first), submit(replay, second)]);
   assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
-  assert.equal(account.state_revision, 1);
-  assert.equal([...runs.values()].filter(run => run.completed_at).length, 1);
-  assert.equal(leaderboard.length, 1);
+  assert.equal(sql.prepare('SELECT state_revision FROM accounts').get().state_revision, 1);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM runs WHERE completed_at IS NOT NULL').get().n, 1);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM leaderboard').get().n, 1);
+  const loser = responses[0].status === 409 ? first : second;
+  assert.equal((await submit(replay, loser)).status, 200);
+  assert.equal(sql.prepare('SELECT state_revision FROM accounts').get().state_revision, 2);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM leaderboard').get().n, 2);
 });
 
 test('a losing concurrent replay cannot rank its deeper outcome', async () => {
-  const runId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-  const replayFor = mask => {
-    const game = createDaily(20261223);
-    const frames = [];
-    while (!game.over && frames.length < 18_000) {
-      frames.push(String(mask));
-      step(game, { left: mask === 1 }, RANKED_VIEW);
-    }
-    assert.ok(game.over);
-    return frames.join('');
-  };
-  const shallowReplay = replayFor(0);
-  const deeperReplay = replayFor(1);
-  assert.ok(simulateReplay('daily', { seed: 20261223 }, shallowReplay).depth
-    < simulateReplay('daily', { seed: 20261223 }, deeperReplay).depth);
-  const run = {
-    id: runId,
-    mode: 'daily',
-    day_utc: '2026-12-23',
-    config_json: JSON.stringify({ seed: 20261223 }),
-    state_revision: 0,
-    completed_at: null,
-    replay_hash: null,
-  };
-  const account = {
-    id: 'internal-id',
-    public_id: 'public-id',
-    alias: 'Miner',
-    revision: 0,
-    save_version: 1,
-    legacy_save_json: null,
-    server_state_json: '{}',
-    state_revision: 0,
-  };
-  let batchCount = 0;
-  let releaseBatches;
-  const bothBatches = new Promise(resolve => { releaseBatches = resolve; });
-  let releaseFirstBatch;
-  const firstBatchDone = new Promise(resolve => { releaseFirstBatch = resolve; });
-  const entries = [];
-  const database = {
-    prepare(sql) {
-      return {
-        bind(...values) {
-          return {
-            async first() {
-              if (sql.includes('FROM accounts WHERE token_hash')) return { ...account };
-              if (sql.includes('FROM runs WHERE id = ? AND user_id = ?')) return { ...run };
-              throw new Error(`unexpected first query: ${sql}`);
-            },
-            sql,
-            values,
-          };
-        },
-      };
-    },
-    async batch(statements) {
-      const order = statements[0].values[0] === shallowReplay ? 0 : 1;
-      batchCount++;
-      if (batchCount === 2) releaseBatches();
-      await bothBatches;
-      if (order > 0) await firstBatchDone;
-
-      const [runWrite, leaderboardWrite] = statements;
-      const [replay, outcomeJson, replayHash, completedAt, targetRunId] = runWrite.values;
-      const runChanged = targetRunId === run.id && run.completed_at === null;
-      if (runChanged) Object.assign(run, { replay, outcome_json: outcomeJson, replay_hash: replayHash, completed_at: completedAt });
-
-      assert.match(leaderboardWrite.sql, /AND replay_hash = \?/);
-      const [userId, mode, day, depth, updatedAt, rankedRunId, rankedAt, rankedHash] = leaderboardWrite.values;
-      if (run.id === rankedRunId && run.completed_at === rankedAt && run.replay_hash === rankedHash) {
-        entries.push({ userId, mode, day, depth, updatedAt });
-      }
-      if (order === 0) releaseFirstBatch();
-      return [
-        { meta: { changes: runChanged ? 1 : 0 } },
-        { meta: { changes: runChanged && entries.at(-1)?.depth === depth ? 1 : 0 } },
-      ];
-    },
-  };
-  const submit = replay => worker.fetch(new Request(`https://api.test/api/runs/${runId}/replay`, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer test-key', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ replay }),
-  }), { DB: database, RANKED_ENABLED: 'true' });
-
-  const RealDate = globalThis.Date;
-  globalThis.Date = class extends RealDate {
-    constructor(...args) {
-      super(...(args.length ? args : ['2026-12-23T12:00:00.000Z']));
-    }
-  };
-  let winner;
-  let loser;
-  try {
-    [winner, loser] = await Promise.all([submit(shallowReplay), submit(deeperReplay)]);
-  } finally {
-    globalThis.Date = RealDate;
-  }
-  assert.equal(winner.status, 200);
-  assert.equal(loser.status, 409);
-  assert.equal(run.replay, shallowReplay);
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].depth, 27);
+  const { sql, submit, replay } = await blockFixture();
+  assert.equal((await submit(replay)).status, 202);
+  const alternate = '1' + replay.slice(1);
+  assert.equal((await submit(alternate)).status, 409);
+  const { response, body } = await finishBlocks(submit, replay);
+  assert.equal(response.status, 200);
+  assert.equal(sql.prepare('SELECT depth FROM leaderboard').get().depth, body.outcome.depth);
+  assert.equal(sql.prepare('SELECT inputs FROM replay_segment_receipts ORDER BY frame_offset').all().map(row => row.inputs).join(''), replay);
 });
 
 test('ranked client replays at different viewport heights match accepted server replays', () => {
