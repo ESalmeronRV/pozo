@@ -230,6 +230,8 @@ function pendingRanked(value, accountId) {
       || typeof value.runId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.runId)
       || !['daily', 'campaign'].includes(value.mode)
       || (value.generation !== undefined && (!Number.isSafeInteger(value.generation) || value.generation < 0))
+      || (value.tutorialFirst !== undefined && (value.tutorialFirst !== true || value.mode !== 'campaign'))
+      || (value.tutorialShown !== undefined && (value.tutorialShown !== true || value.tutorialFirst !== true))
       || !Number.isSafeInteger(value.cursor) || value.cursor < 0
       || typeof value.inputs !== 'string' || /[^0-7]/.test(value.inputs)
       || !Number.isSafeInteger(value.cursor + value.inputs.length)
@@ -253,6 +255,8 @@ function pendingRanked(value, accountId) {
       config: value.config, cursor: value.cursor, checkpoint: value.checkpoint,
       inputs: value.inputs, inflight: flight && { offset: flight.offset, inputs: flight.inputs, final: flight.final },
       result: value.result, ...(value.generation === undefined ? {} : { generation: value.generation }),
+      ...(value.tutorialFirst === true ? { tutorialFirst: true } : {}),
+      ...(value.tutorialShown === true ? { tutorialShown: true } : {}),
     };
   }
   if (!value || typeof accountId !== 'string' || !accountId || value.accountId !== accountId
@@ -408,6 +412,25 @@ export function clearPendingRanked(storage, accountId, runId) {
   return true;
 }
 
+// Se confirma antes de abrir el diálogo: una recarga no vuelve a interrumpir
+// el mismo descenso, y una cola antigua o ya avanzada nunca se modifica.
+export function claimRankedTutorial(storage, record, fence) {
+  try {
+    if (!progressLeaseReady() || !storage || typeof fence !== 'string'
+      || record?.protocol !== 2 || record.mode !== 'campaign' || record.tutorialFirst !== true
+      || record.tutorialShown || !record.config || !Number.isSafeInteger(record.generation)
+      || record.cursor !== 0 || record.inputs || record.inflight || record.result
+      || progressResetFence(storage) !== fence || fence.endsWith(':pending')) return null;
+    const reset = readProgressReset(storage);
+    if (reset?.accountId === record.accountId && reset.generation !== null
+      && reset.generation > record.generation) return null;
+    if (JSON.stringify(loadPendingRanked(storage, record.accountId)) !== JSON.stringify(pendingRanked(record, record.accountId))) return null;
+    const next = { ...record, tutorialShown: true };
+    savePendingRanked(storage, next);
+    return JSON.stringify(loadPendingRanked(storage, record.accountId)) === JSON.stringify(pendingRanked(next, record.accountId)) ? next : null;
+  } catch { return null; }
+}
+
 export async function acquireRankedLock(locks, accountId) {
   if (!locks?.request) throw new Error('ranked_lock_unavailable');
   return new Promise((resolve, reject) => {
@@ -424,7 +447,7 @@ export async function acquireRankedLock(locks, accountId) {
 }
 
 // Se guarda el identificador antes de enviar el inicio: una respuesta perdida no consume otro intento.
-export async function preparePendingRanked({ storage, locks, accountId, mode, newId, start, current, recoveryOnly = false, segmented = false }) {
+export async function preparePendingRanked({ storage, locks, accountId, mode, newId, start, current, recoveryOnly = false, segmented = false, tutorialFirst = false }) {
   const release = await acquireRankedLock(locks, accountId);
   if (!release) throw new Error('ranked_in_other_tab');
   let record;
@@ -435,7 +458,8 @@ export async function preparePendingRanked({ storage, locks, accountId, mode, ne
     if (!record && recoveryOnly) { release(); return null; }
     if (!record) {
       record = segmented
-        ? { protocol: 2, accountId, mode, runId: newId(), config: null, day: '', cursor: 0, checkpoint: null, inputs: '', inflight: null, result: null }
+        ? { protocol: 2, accountId, mode, runId: newId(), config: null, day: '', cursor: 0, checkpoint: null, inputs: '', inflight: null, result: null,
+          ...(mode === 'campaign' && tutorialFirst === true ? { tutorialFirst: true } : {}) }
         : { accountId, mode, runId: newId(), config: null, day: '', replay: '' };
       savePendingRanked(storage, record);
     }
@@ -513,6 +537,14 @@ export function parseSave(raw) {
   };
 }
 
+// Solo se ofrece a una partida reconociblemente nueva, no a una antigua
+// cuyo contador de descensos falte pero conserve otros indicios de progreso.
+export function firstCampaignDescent(save) {
+  if (!save || typeof save !== 'object' || save.runs !== 0) return false;
+  try { return JSON.stringify(parseSave(JSON.stringify(save))) === JSON.stringify(parseSave(null)); }
+  catch { return false; }
+}
+
 export function dayKey(date) {
   return date.toISOString().slice(0, 10);
 }
@@ -521,6 +553,42 @@ export const seedFor = day => Number(day.replaceAll('-', ''));
 
 export const canPlay = (save, day) => validDay(day) === day
   && (day > save.lastDay || (day === save.lastDay && (save.attempts ?? 1) < 3));
+
+export function localCampaignRemaining(save, day) {
+  if (validDay(day) !== day || !save || typeof save.lastDay !== 'string'
+    || (save.lastDay && validDay(save.lastDay) !== save.lastDay)) return null;
+  if (day > save.lastDay) return 3;
+  if (day < save.lastDay) return 0;
+  const attempts = save.attempts ?? 1;
+  return Number.isSafeInteger(attempts) && attempts >= 0 ? Math.max(0, 3 - attempts) : null;
+}
+
+export function rankedCampaignRemaining(status, day, generation) {
+  if (validDay(day) !== day || !Number.isSafeInteger(generation) || generation < 0
+    || status?.mode !== 'campaign' || status.day !== day || status.generation !== generation
+    || status.limit !== 3 || !Number.isSafeInteger(status.attempts) || status.attempts < 0
+    || status.used !== (status.attempts >= 3)) return null;
+  return Math.max(0, 3 - status.attempts);
+}
+
+export function matchesConfirmedCampaignStatus(status, current, day, generation) {
+  return rankedCampaignRemaining(status, day, generation) !== null
+    && current?.mode === 'campaign' && current.day === status.day && current.generation === status.generation
+    && current.used === status.used
+    && (current.attempts === undefined || current.attempts === status.attempts);
+}
+
+export const campaignRemainingText = (remaining, stale = false) =>
+  Number.isSafeInteger(remaining) && remaining >= 0
+    ? `${remaining} ${remaining === 1 ? 'descenso restante' : 'descensos restantes'}${stale ? '; dato desactualizado' : ''}` : '';
+
+export const shouldPollCampaignCounter = ({
+  apiConfigured, linkedAccount, rankedMode, campaignAvailable, foreground, menuVisible, busy, resetPending,
+  counterRect, menuRect, viewport,
+}) => Boolean(apiConfigured && linkedAccount && rankedMode && campaignAvailable
+  && foreground && menuVisible && !busy && !resetPending && counterRect && menuRect && viewport
+  && Math.min(counterRect.right, menuRect.right, viewport.width) > Math.max(counterRect.left, menuRect.left, 0)
+  && Math.min(counterRect.bottom, menuRect.bottom, viewport.height) > Math.max(counterRect.top, menuRect.top, 0));
 
 // Solo la ausencia de respuesta permite un descenso local; HTTP (aunque esté cerrado por ranked_disabled) no.
 export function campaignStartPolicy({ apiConfigured, linkedAccount, error = null }) {

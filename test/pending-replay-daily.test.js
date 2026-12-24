@@ -12,6 +12,7 @@ test('un replay sin credencial no impide ni contamina el reto diario local', asy
   const save = parseSave('{"round":1}'), elements = {}, marks = [{ classList: { toggle() {} } }, { classList: { toggle() {} } }];
   let sends = 0, rankedSteps = 0;
   const context = vm.createContext({
+    tutorialPaused: false,
     Date, canPlayDaily, canStartDaily, dailySeed, dayKey, rankedReplayPending, rankedVerificationNotice, recordDaily, shownMark, startDaily, utcDayKey,
     $: selector => elements[selector] ??= { firstChild: {}, classList: { add() {}, remove() {} }, scrollIntoView() {} },
     document: { querySelectorAll: () => marks },
@@ -45,6 +46,7 @@ test('un replay sin credencial no impide ni contamina el reto diario local', asy
     const save = parseSave('{"round":1}'), elements = {}, marks = [{ classList: { toggle() {} } }, { classList: { toggle() {} } }];
     let sends = 0, rankedSteps = 0;
     const context = vm.createContext({
+      tutorialPaused: false,
       Date, canPlayDaily, canStartDaily, dailySeed, dayKey, rankedReplayPending, rankedVerificationNotice, recordDaily, shownMark, startDaily, utcDayKey,
       $: selector => elements[selector] ??= { firstChild: {}, classList: { add() {}, remove() {} }, scrollIntoView() {} },
       document: { querySelectorAll: () => marks },

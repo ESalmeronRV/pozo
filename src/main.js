@@ -3,6 +3,8 @@ import {
   load, update, storageOk, dayKey, seedFor, canPlay, nextRunAt, startRun, recordRun, buy, levelCap, startLevel, lostLevels, parseSave, snapshot,
   forgeSeal, newRound, giftOffer, completedRounds, helmetMarks, priceParts, affordable, SEAL_PRICE,
   dailySeed, canPlayDaily, canStartDaily, rankedReplayPending, rankedVerificationNotice, rankedSessionMatches, rankedNoticeShouldClear, startDaily, recordDaily, shownMark, campaignStartPolicy, campaignRunUsed, mergeCampaignRunStatus, reconcileCampaignTicket, utcDayKey,
+  localCampaignRemaining, rankedCampaignRemaining, matchesConfirmedCampaignStatus, campaignRemainingText, shouldPollCampaignCounter,
+  firstCampaignDescent, claimRankedTutorial,
   savePendingRanked, loadPendingRanked, clearPendingRanked, preparePendingRanked, appendSegmentedInput, syncRankedSegment, matchesRankedCheckpoint, rankedRecoveryReadInterrupted, readRankedRecovery,
   PROGRESS_RESET_KEY, readProgressReset, progressResetFence, localProgressFence, recoverProgressReset, chooseCampaignSnapshot,
   acquireProgressLease, suspendProgressLease, progressLeaseReady, invalidatedByGeneration,
@@ -29,6 +31,8 @@ const menu = $('#menu');
 const live = $('#live');
 const touchControls = $('#touch-controls');
 const main = $('main');
+const tutorialDialog = $('#first-descent-tutorial');
+const tutorialPlay = $('#first-descent-tutorial-play');
 const listMinerals = counts => counts.flatMap((n, i) => (n ? [`${STOCK[i].name} ${n}`] : [])).join(', ');
 
 for (const [name, color] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${name}`, color);
@@ -55,6 +59,7 @@ let dying = null; // { t, calm } mientras dura la secuencia de muerte
 let ending = null; // { line, at } mientras se cuenta el final
 let lateDay = ''; // día del reto acabado pasada la medianoche: su marca sigue a la vista
 let held = false; // tras morir, las teclas que siguen pulsadas solo repiten: no cuentan
+let tutorialPaused = false;
 const taps = new Set(); // punteros que bajaron ya durante la secuencia
 let rankedRun = null; // replay local de una partida online; nunca se envía dentro del bucle de pasos
 
@@ -80,6 +85,20 @@ let campaignRunStatus = null;
 let campaignStatusCheckedDay = '';
 let campaignStatusRetry = null;
 cloud.acceptCampaign = (current, candidate) => chooseCampaignSnapshot(current, candidate, credentialStorage, cloudAccount?.id);
+cloud.confirmCampaignStatus = (status, session, token, version) => {
+  if (!currentCloudSession(session, token) || version !== runGeneration) return;
+  cloud.campaignStatusConfirmed = null;
+  const current = campaignRunStatus;
+  if (!matchesConfirmedCampaignStatus(status, current, utcDayKey(), cloudCampaign?.generation)) return;
+  cloud.campaignStatusConfirmed = { status: { ...status }, snapshot: current, session, token, runGeneration: version };
+  let poll = cloud.campaignStatusPoll;
+  if (!poll || poll.session !== session || poll.token !== token) {
+    poll = cloud.campaignStatusPoll = { session, token, pending: false };
+  }
+  poll.day = status.day;
+  poll.version = version;
+  poll.next = Date.now() + 120_000;
+};
 
 function currentCloudSession(session, token) {
   if (!token || session !== cloudSession || token !== cloudAccountToken) return false;
@@ -102,6 +121,7 @@ const setOnlineStatus = message => {
   if (node) node.textContent = message;
 };
 const setRankedRetry = visible => {
+  cloud.rankedRetryVisible = Boolean(visible);
   const button = $('#ranked-retry'), backup = $('#ranked-export');
   if (button) button.hidden = !visible;
   if (backup) backup.hidden = !visible;
@@ -163,6 +183,7 @@ for (const button of document.querySelectorAll('#sound button')) {
 }
 
 addEventListener('keydown', e => {
+  if (tutorialPaused) return;
   if ((onSound(e) || e.target.closest?.('#ranked-pause')) && (e.code === 'Space' || e.code === 'Enter')) return;
   if (ending) {
     if (e.ctrlKey || e.metaKey || e.altKey || /^(Tab|Shift|Escape|F\d+)$/.test(e.key)) return; // del navegador
@@ -200,10 +221,31 @@ const releaseAll = () => {
   controlClicks.clear();
   for (const button of touchControls.querySelectorAll('button')) button.setAttribute('aria-pressed', 'false');
 };
+function openFirstDescentTutorial() {
+  if (!tutorialDialog || !tutorialPlay || typeof tutorialDialog.showModal !== 'function') return false;
+  releaseAll();
+  tutorialPaused = true;
+  try {
+    tutorialDialog.showModal();
+    document.querySelector('#first-descent-tutorial-title')?.focus({ preventScroll: true });
+    return true;
+  } catch {
+    tutorialPaused = false;
+    return false;
+  }
+}
+tutorialDialog?.addEventListener('close', () => {
+  if (!tutorialPaused) return;
+  tutorialPaused = false;
+  releaseAll();
+  pending = 0;
+  lastTime = performance.now();
+});
+tutorialPlay?.addEventListener('click', () => tutorialDialog?.close());
 addEventListener('blur', releaseAll);
 // Se salta al soltar un toque nuevo; el que ya estaba apoyado al morir no cuenta.
 addEventListener('pointerdown', e => {
-  if (onSound(e)) return;
+  if (tutorialPaused || onSound(e)) return;
   marking = null;
   if (dying) taps.add(e.pointerId);
 });
@@ -229,7 +271,7 @@ function trackPointer(e) {
   const zone = Math.floor((e.clientX - box.left) / box.width * ZONES.length);
   pointers.set(e.pointerId, ZONES[Math.max(0, Math.min(ZONES.length - 1, zone))]);
 }
-canvas.addEventListener('pointerdown', e => { trackPointer(e); canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', e => { if (!tutorialPaused) { trackPointer(e); canvas.setPointerCapture(e.pointerId); } });
 canvas.addEventListener('pointermove', e => { if (pointers.has(e.pointerId)) trackPointer(e); });
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => pointers.delete(e.pointerId));
 canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -245,6 +287,7 @@ for (const button of touchControls.querySelectorAll('button')) {
   let keyboardClickPending = false;
   let keyboardClickTimer = 0;
   button.addEventListener('pointerdown', e => {
+    if (tutorialPaused) return;
     e.preventDefault();
     marking = null;
     pointers.set(e.pointerId, button.dataset.action);
@@ -260,6 +303,7 @@ for (const button of touchControls.querySelectorAll('button')) {
   button.addEventListener('lostpointercapture', release);
   button.addEventListener('contextmenu', e => e.preventDefault());
   button.addEventListener('keydown', e => {
+    if (tutorialPaused) return;
     if (e.code !== 'Space' && e.code !== 'Enter') return;
     e.preventDefault();
     e.stopPropagation(); // no dejes que Espacio active también el jetpack global
@@ -289,6 +333,7 @@ for (const button of touchControls.querySelectorAll('button')) {
   // Los clicks sintetizados por lectores de pantalla también producen un pulso de entrada.
   // Clicks de puntero (detail > 0) ya se gestionan como pulsación mantenida arriba.
   button.addEventListener('click', e => {
+    if (tutorialPaused) return;
     if (e.detail !== 0) return;
     if (keyboardClickPending) {
       keyboardClickPending = false;
@@ -343,6 +388,12 @@ function frame(time) {
       setOnlineStatus('El progreso cambió por un reinicio en otra pestaña. Este descenso se ha detenido.');
       return;
     }
+  }
+  if (tutorialPaused) {
+    pending = 0;
+    lastTime = time;
+    raf = requestAnimationFrame(frame);
+    return;
   }
   // Con tope: al ocultar la pestaña, la partida y la muerte siguen donde estaban.
   const elapsed = Math.max(0, Math.min(0.1, (time - lastTime) / 1000));
@@ -486,6 +537,10 @@ function endDeath() {
 }
 
 function returnToMenu(result = '#summary') {
+  if (tutorialPaused) {
+    tutorialPaused = false;
+    tutorialDialog?.close();
+  }
   setScene('title');
   touchControls.hidden = true;
   main.classList.remove('playing');
@@ -559,7 +614,17 @@ document.addEventListener('visibilitychange', () => {
 function start() {
   if (cloudCampaignPending || game || rankedRun || onlineStartPending) return;
   const day = dayKey(new Date());
-  if (!update(save => startRun(save, day, DAILY_LIMIT))) {
+  let first = false, trusted = false;
+  try {
+    const local = snapshot();
+    const raw = credentialStorage?.getItem('pozo');
+    const data = raw === null ? {} : JSON.parse(raw);
+    trusted = local.persistent && Boolean(credentialStorage) && Boolean(data) && typeof data === 'object' && !Array.isArray(data);
+  } catch { /* sin almacenamiento fiable no se puede reconocer una partida nueva */ }
+  if (!update(save => {
+    first = trusted && firstCampaignDescent(save);
+    return startRun(save, day, DAILY_LIMIT);
+  })) {
     showMenu();
     if (API_URL && DAILY_LIMIT && !canPlay(load(), day)) {
       const message = 'No se pudo conectar y el límite del descenso local está alcanzado. Reintenta la conexión para jugar online.';
@@ -574,7 +639,7 @@ function start() {
   game = createGame(DAILY_LIMIT ? seedFor(day) : Date.now(), levels, relics, { round, seal, open, gifts, lift });
   if (typeof localProgressFence === 'function') game.localResetFence = localProgressFence() ?? undefined;
   watcher = createWatcher(relics);
-  enter(`Descenso ${runs}`);
+  enter(`Descenso ${runs}`, first && storageOk);
 }
 
 // Sin raya en el casco: el reto no es un descenso de la partida.
@@ -597,7 +662,7 @@ function startChallenge() {
   enter('Reto diario');
 }
 
-function enter(message) {
+function enter(message, tutorial = false) {
   runGeneration++;
   sfx('button');
   setScene(sceneOf(game)); // con el montacargas, directa a su zona
@@ -608,6 +673,7 @@ function enter(message) {
   live.textContent = message;
   pending = 0;
   lastTime = performance.now();
+  if (tutorial) openFirstDescentTutorial();
   raf = requestAnimationFrame(frame);
 }
 
@@ -967,7 +1033,29 @@ async function finishRankedRun(run, segmentedVerified = false) {
   }
 }
 
+function claimRankedFirstDescent(run) {
+  if (!tutorialDialog || !tutorialPlay || typeof tutorialDialog.showModal !== 'function'
+    || !run || run.mode !== 'campaign' || run.conflict || run.awaitingCredential
+    || run.record?.generation !== cloudCampaign?.generation
+    || !firstCampaignDescent(cloudCampaign?.state)
+    || !firstCampaignDescent(parseSave(JSON.stringify({ ...run.config, runs: 0 })))
+    || !currentCloudSession(run.session, cloudAccountToken)) return false;
+  const record = claimRankedTutorial(credentialStorage, run.record, cloud.progressFence);
+  if (!record) return false;
+  run.record = record;
+  return true;
+}
+
 let onlineStartPending = false;
+function deferLocalFallback() {
+  cloud.campaignCounterRankedDisplayed = false;
+  cloud.campaignStatusConfirmed = null;
+  cloudCampaignMode = false;
+  cloud.campaignLocalFallback = true;
+  setOnlineStatus('Sin conexión. No se ha iniciado ningún descenso. Pulsa de nuevo para reintentar online o jugar localmente.');
+  refreshStart(load());
+}
+
 async function startOnline() {
   const recovering = arguments[0] === true;
   const mode = arguments[1] === 'daily' ? 'daily' : 'campaign';
@@ -983,6 +1071,7 @@ async function startOnline() {
   runGeneration++; // invalida sondeos anteriores, incluso si este inicio termina fallando
   const session = cloudSession;
   const token = cloudAccountToken;
+  const rankedCounterDisplayed = mode === 'campaign' && cloud.campaignCounterRankedDisplayed === true;
   if (!currentCloudSession(session, token)) return;
   onlineStartPending = true;
   if (recovering) setRankedRetry(true);
@@ -993,6 +1082,7 @@ async function startOnline() {
       const campaign = await cloud.getCampaignState(token);
       if (!currentCloudSession(session, token)) return;
       cloudCampaign = cloud.acceptCampaign ? cloud.acceptCampaign(cloudCampaign, campaign) : campaign;
+      cloud.campaignLocalFallback = false;
     }
     if (mode === 'daily' && !recovering) {
       if (!dailyUnlocked(cloudCampaign?.state)) {
@@ -1011,6 +1101,10 @@ async function startOnline() {
     const prepared = await preparePendingRanked({
       storage: credentialStorage, locks: globalThis.navigator?.locks, accountId: cloudAccount.id, mode,
       newId: () => crypto.randomUUID(), recoveryOnly: recovering, segmented: true,
+      tutorialFirst: mode === 'campaign' && typeof firstCampaignDescent === 'function'
+        && firstCampaignDescent(cloudCampaign?.state)
+        && !(statusBeforeStart?.generation === cloudCampaign?.generation
+          && statusBeforeStart?.day === utcDayKey() && statusBeforeStart.attempts > 0),
       current: () => currentCloudSession(session, token),
       start: (id, options) => { startRequested = true; return cloud.startRun(mode, token, id, { ...options, protocol: 2 }); },
     });
@@ -1153,9 +1247,10 @@ async function startOnline() {
     }
     setRankedRetry(false);
     const pastDay = run.day !== today;
+    const tutorial = typeof claimRankedFirstDescent === 'function' && claimRankedFirstDescent(rankedRun);
     enter(pastDay
       ? `Descenso del ${run.day} UTC recuperado. El resultado contará para ese día.`
-      : 'Descenso en marcha. El resultado se comprobará al terminar.');
+      : 'Descenso en marcha. El resultado se comprobará al terminar.', tutorial);
     release = null;
     if (rankedRun.conflict) {
       setRankedRetry(true);
@@ -1218,7 +1313,13 @@ async function startOnline() {
       apiConfigured: Boolean(API_URL), linkedAccount: Boolean(cloudAccount), error,
     });
     if (mode === 'campaign' && policy === 'local' && !startRequested && !recovering) {
+      if (rankedCounterDisplayed) {
+        onlineStartPending = false;
+        deferLocalFallback();
+        return;
+      }
       cloudCampaignMode = false;
+      cloud.campaignLocalFallback = true;
       setOnlineStatus('No se pudo conectar; el descenso se jugará y guardará localmente.');
       onlineStartPending = false;
       start();
@@ -1346,6 +1447,23 @@ function refreshStart(save) {
     : ready && API_URL && DAILY_LIMIT && !canPlay(localSave, today)
       ? 'Reintentar online (límite local alcanzado)'
     : ready ? 'Descender' : `Próximo descenso en ${waitUntil(nextRunAt(localSave), now)}`;
+  cloud.campaignCounterRankedDisplayed = false;
+  if (!resetPending && !cloudCampaignPending && !onlineStartPending && !rankedRun && !cloud.rankedRetryVisible && !game) {
+    const confirmed = cloud.campaignStatusConfirmed;
+    const ranked = Boolean(API_URL && cloudAccount && cloudCampaignMode && cloudCampaign);
+    let remaining = null;
+    if (ranked && confirmed && confirmed.snapshot === campaignRunStatus
+      && confirmed.session === cloudSession && confirmed.token === cloudAccountToken
+      && confirmed.runGeneration === runGeneration && currentCloudSession(confirmed.session, confirmed.token)) {
+      remaining = rankedCampaignRemaining(confirmed.status, utcDayKey(now), cloudCampaign.generation);
+    } else if (!ranked && DAILY_LIMIT && !API_URL) {
+      remaining = localCampaignRemaining(localSave, today);
+    }
+    if (remaining !== null) {
+      $('#start').textContent += ` (${ranked ? '' : 'local: '}${campaignRemainingText(remaining, ranked && confirmed?.stale === true)})`;
+      cloud.campaignCounterRankedDisplayed = ranked;
+    }
+  }
 
   const onlineDaily = Boolean(API_URL && cloudAccount && cloudCampaignMode && cloudCampaign);
   const dailyToday = onlineDaily ? utcDayKey(now) : today;
@@ -1638,6 +1756,8 @@ function invalidateCloudSession() {
   onlineStartPending = false;
   campaignStatusCheckedDay = '';
   if (typeof cloud !== 'undefined') {
+    cloud.campaignStatusConfirmed = null;
+    cloud.campaignLocalFallback = false;
     cloud.dailyStatus = null;
     cloud.dailyStatusGeneration = null;
     cloud.dailyStatusPending = false;
@@ -1953,6 +2073,7 @@ async function refreshDailyRunStatus(force = false) {
 async function restoreCampaignState(token) {
   const session = cloudSession;
   const credential = token ?? cloudAccountToken;
+  const statusVersion = typeof runGeneration === 'number' ? runGeneration : null;
   if (!currentCloudSession(session, credential)) return;
   const request = ++campaignRestore;
   const day = utcDayKey();
@@ -1976,6 +2097,7 @@ async function restoreCampaignState(token) {
         if (campaignRunStatus?.generation !== cloudCampaign?.generation) campaignRunStatus = null;
       }
       cloudCampaignMode = true;
+      cloud.campaignLocalFallback = false;
       setOnlineStatus('Campaña online cargada. La partida local sigue separada.');
     } else {
       if (!cloudCampaign) cloudCampaignMode = false;
@@ -1987,6 +2109,7 @@ async function restoreCampaignState(token) {
       const previous = campaignRunStatus;
       campaignRunStatus = { ...mergeCampaignRunStatus(campaignRunStatus, statusResult.value) };
       campaignStatusCheckedDay = statusResult.value.day;
+      cloud.confirmCampaignStatus?.(statusResult.value, session, credential, statusVersion);
       if (campaignRunUsed(campaignRunStatus)) setOnlineStatus(campaignAttemptMessage);
       else if (previous?.used && previous.day !== campaignRunStatus.day) {
         setOnlineStatus('Ha cambiado el día: ya puedes iniciar otro descenso de campaña.');
@@ -2011,7 +2134,9 @@ async function refreshCampaignStatusAtUtcChange(manual = false) {
   if (!API_URL || !cloudAccount) return;
   const session = cloudSession;
   const token = cloudAccountToken;
+  const statusVersion = typeof runGeneration === 'number' ? runGeneration : null;
   if (!currentCloudSession(session, token)) return;
+  let poll = null;
   if (manual) {
     if (!campaignStatusRetry || campaignStatusRetry.day !== today || campaignStatusRetry.session !== session
       || campaignStatusRetry.token !== token || campaignStatusCheckedDay !== today) return;
@@ -2019,25 +2144,56 @@ async function refreshCampaignStatusAtUtcChange(manual = false) {
       campaignStatusRetry = null;
       return;
     }
-  } else if (today === campaignStatusCheckedDay) {
-    // Un reinicio en otro dispositivo puede devolver intentos antes de medianoche.
-    if (typeof cloudCampaign === 'undefined' || !Number.isSafeInteger(cloudCampaign?.generation)
-      || !campaignRunUsed(campaignRunStatus, today, cloudCampaign.generation) || cloudCampaignPending) return;
-    let poll = cloud.campaignStatusPoll;
+  } else {
+    poll = cloud.campaignStatusPoll;
     if (!poll || poll.session !== session || poll.token !== token) {
       poll = cloud.campaignStatusPoll = { session, token, next: 0, pending: false };
     }
-    if (poll.pending || Date.now() < poll.next) return;
+    if (poll.pending || (poll.day === today && poll.version === statusVersion && Date.now() < poll.next)) return;
     poll.pending = true;
-    poll.next = Date.now() + 30_000;
+    poll.day = today;
+    poll.version = statusVersion;
+    poll.next = Date.now() + 120_000;
+  }
+  if (!manual && today === campaignStatusCheckedDay) {
+    // También se detectan intentos y reinicios realizados en otro dispositivo.
+    if (typeof cloudCampaign === 'undefined' || !Number.isSafeInteger(cloudCampaign?.generation)
+      || cloudCampaignPending) { poll.pending = false; return; }
     const generation = cloudCampaign.generation;
+    const confirmation = cloud.campaignStatusConfirmed;
+    const markStale = () => {
+      if (confirmation && cloud.campaignStatusConfirmed === confirmation && confirmation.snapshot === campaignRunStatus
+        && currentCloudSession(session, token) && today === utcDayKey()
+        && statusVersion === (typeof runGeneration === 'number' ? runGeneration : null)
+        && cloudCampaign?.generation === generation) {
+        confirmation.stale = true;
+        if (typeof game !== 'undefined' && !game) refreshStart(load());
+      }
+    };
     try {
       const status = await cloud.getRunStatus('campaign', token);
+      if ((typeof document !== 'undefined' && document.hidden)
+        || (typeof menu !== 'undefined' && menu.hidden)
+        || (typeof campaignCounterIsVisible === 'function' && !campaignCounterIsVisible())) { poll.next = 0; return; }
       if (currentCloudSession(session, token) && today === utcDayKey()
+        && statusVersion === (typeof runGeneration === 'number' ? runGeneration : null)
         && cloudCampaign?.generation === generation && status.day === today
         && Number.isSafeInteger(status.generation) && status.generation > generation
-        && !cloudCampaignPending) await restoreCampaignState(token);
-    } catch { /* Se reintenta en el próximo sondeo, sin alterar el estado confirmado. */ }
+        && !cloudCampaignPending) {
+        markStale();
+        await restoreCampaignState(token);
+      }
+      else if (currentCloudSession(session, token) && today === utcDayKey()
+        && statusVersion === (typeof runGeneration === 'number' ? runGeneration : null)
+        && cloudCampaign?.generation === generation && status.generation === generation
+        && status.day === today && !cloudCampaignPending) {
+        const previous = campaignRunStatus;
+        campaignRunStatus = mergeCampaignRunStatus(previous, status);
+        cloud.confirmCampaignStatus?.(status, session, token, statusVersion);
+        if (!previous?.used && campaignRunUsed(campaignRunStatus, today, generation)) setOnlineStatus(campaignAttemptMessage);
+        if (typeof game !== 'undefined' && !game) refreshStart(load());
+      } else markStale();
+    } catch { markStale(); /* Se conserva la última cifra, señalada como desactualizada. */ }
     finally { poll.pending = false; }
     return;
   }
@@ -2057,13 +2213,24 @@ async function refreshCampaignStatusAtUtcChange(manual = false) {
       // Se comparte un único reintento con las respuestas de otro día.
     }
     if (!currentCloudSession(session, token) || today !== utcDayKey() || campaignStatusCheckedDay !== today) return;
+    if (!manual && ((typeof document !== 'undefined' && document.hidden)
+      || (typeof menu !== 'undefined' && menu.hidden)
+      || (typeof campaignCounterIsVisible === 'function' && !campaignCounterIsVisible()))) { poll.next = 0; return; }
     if (!manual && status?.day !== today) {
       if (hasNewStatus()) return;
       await new Promise(resolve => setTimeout(resolve, 5000));
       if (!currentCloudSession(session, token) || today !== utcDayKey() || campaignStatusCheckedDay !== today || hasNewStatus()) return;
+      if ((typeof document !== 'undefined' && document.hidden)
+        || (typeof menu !== 'undefined' && menu.hidden)
+        || (typeof campaignCounterIsVisible === 'function' && !campaignCounterIsVisible())
+        || statusVersion !== (typeof runGeneration === 'number' ? runGeneration : null)) {
+        if (poll) poll.next = 0;
+        return;
+      }
       status = await cloud.getRunStatus('campaign', token);
     }
-    if (!currentCloudSession(session, token) || today !== utcDayKey() || campaignStatusCheckedDay !== today) return;
+    if (!currentCloudSession(session, token) || today !== utcDayKey() || campaignStatusCheckedDay !== today
+      || statusVersion !== (typeof runGeneration === 'number' ? runGeneration : null)) return;
     if (status.day !== today) return;
     if (typeof cloudCampaign !== 'undefined' && Number.isSafeInteger(cloudCampaign?.generation)
       && status.generation !== cloudCampaign.generation) {
@@ -2074,6 +2241,7 @@ async function refreshCampaignStatusAtUtcChange(manual = false) {
     }
     campaignRunStatus = mergeCampaignRunStatus(campaignRunStatus, status);
     campaignStatusCheckedDay = campaignRunStatus.day;
+    cloud.confirmCampaignStatus?.(status, session, token, statusVersion);
     if (campaignRunUsed(campaignRunStatus)) setOnlineStatus(campaignAttemptMessage);
     else if (previous?.used && previous.day !== campaignRunStatus.day
       && (!manual || setOnlineStatus.revision === failedStatusRevision)) {
@@ -2089,6 +2257,8 @@ async function refreshCampaignStatusAtUtcChange(manual = false) {
         day: today, session, token, status: campaignRunStatus, statusRevision: setOnlineStatus.revision,
       };
     }
+  } finally {
+    if (poll) poll.pending = false;
   }
 }
 
@@ -2618,6 +2788,7 @@ $('#leaderboard-refresh')?.addEventListener('click', () => {
 
 $('#start').onclick = async () => {
   if (cloudCampaignPending || game || rankedRun || onlineStartPending) return;
+  const rankedCounterDisplayed = cloud.campaignCounterRankedDisplayed === true;
   const policy = campaignStartPolicy({
     apiConfigured: Boolean(API_URL), linkedAccount: Boolean(cloudAccount),
   });
@@ -2628,6 +2799,7 @@ $('#start').onclick = async () => {
     try {
       await cloud.getLeaderboard('daily');
       if (generation !== runGeneration || game || cloudAccount) return;
+      cloud.campaignLocalFallback = false;
       setOnlineStatus(errorText(new CloudError('require_account')));
     } catch (error) {
       if (generation !== runGeneration || game || cloudAccount) return;
@@ -2635,6 +2807,11 @@ $('#start').onclick = async () => {
         apiConfigured: Boolean(API_URL), linkedAccount: false, error,
       });
       if (afterProbe === 'local') {
+        if (rankedCounterDisplayed) {
+          deferLocalFallback();
+          return;
+        }
+        cloud.campaignLocalFallback = true;
         setOnlineStatus('No se pudo conectar; el descenso se jugará y guardará localmente.');
         start();
       } else if (afterProbe === 'require_account') {
@@ -2676,7 +2853,7 @@ $('#ranked-retry')?.addEventListener('click', async () => {
     }
     watcher = createWatcher(run.config.relics);
     setRankedRetry(false);
-    enter('Descenso recuperado.');
+    enter('Descenso recuperado.', claimRankedFirstDescent(run));
     if (run.storageBlocked) {
       rankedLiveNotice('Descenso en pausa: no hay espacio para guardar. Libera espacio; se reintentará sin perder entradas.');
     } else rankedLiveNotice('');
@@ -2709,10 +2886,22 @@ $('#ranked-export')?.addEventListener('click', () => {
   }
 });
 $('#journal summary').onclick = () => sfx('button'); // al abrirlo y al cerrarlo
+function campaignCounterIsVisible() {
+  const foregroundMenu = !document.hidden && !menu.hidden;
+  return shouldPollCampaignCounter({
+    apiConfigured: Boolean(API_URL), linkedAccount: Boolean(cloudAccount), rankedMode: cloudCampaignMode,
+    campaignAvailable: Boolean(cloudCampaign), foreground: !document.hidden, menuVisible: !menu.hidden,
+    busy: Boolean(game || rankedRun || onlineStartPending || cloudCampaignPending || cloud.rankedRetryVisible),
+    resetPending: localProgressFence()?.endsWith(':pending') || !progressLeaseReady(),
+    counterRect: foregroundMenu ? $('#start').getBoundingClientRect() : null,
+    menuRect: foregroundMenu ? menu.getBoundingClientRect() : null,
+    viewport: { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight },
+  });
+}
 setInterval(() => {
   if (!game) refreshStart(load());
   if (rankedRun?.protocol === 2) void syncSegmentedRun(rankedRun);
-  void refreshCampaignStatusAtUtcChange();
+  if (campaignCounterIsVisible()) void refreshCampaignStatusAtUtcChange();
   void refreshDailyRunStatus();
 }, 1000);
 addEventListener('storage', event => {

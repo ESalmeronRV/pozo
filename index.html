@@ -270,6 +270,20 @@
   #ending.dawn small { color: var(--earth2); }
   /* Con sitio de sobra, la estampa a 3 px por píxel de arte. */
   @media (min-width: 500px) and (min-height: 700px) { #ending canvas { width: 420px; height: 360px; } }
+  /* Primer descenso: ilustración decorativa y texto real, sin depender de la animación. */
+  #first-descent-tutorial { width: calc(100% - 24px); max-width: 360px; max-height: calc(100dvh - 24px); padding: 12px; overflow-y: auto; border: 2px solid var(--earth4); background: var(--earth1); color: var(--white); box-shadow: inset 0 0 0 2px var(--void); scrollbar-color: var(--earth4) var(--void); }
+  #first-descent-tutorial::backdrop { background: var(--void); opacity: .9; }
+  #first-descent-tutorial h2 { margin: 0 0 8px; color: var(--yellow); font-size: 24px; line-height: 24px; font-weight: 400; text-align: center; }
+  #first-descent-tutorial .tutorial-art { display: block; width: 224px; height: 88px; max-width: 100%; margin: 0 auto 8px; border: 2px solid var(--void); box-sizing: content-box; shape-rendering: crispEdges; }
+  #first-descent-tutorial ul { display: grid; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
+  #first-descent-tutorial li { padding: 6px 8px; background: var(--void); color: var(--white); border-left: 4px solid var(--earth4); }
+  #first-descent-tutorial strong { color: var(--yellow); font-weight: 400; }
+  #first-descent-tutorial button { min-height: 48px; background: var(--yellow); color: var(--void); box-shadow: inset 0 2px 0 var(--lava4), inset 0 -4px 0 var(--lava3), 0 0 0 2px var(--void); }
+  #first-descent-tutorial .tutorial-miner { animation: tutorial-step 1.2s steps(2, end) infinite alternate; }
+  #first-descent-tutorial .tutorial-flame { animation: tutorial-flame .6s steps(1, end) infinite alternate; }
+  @keyframes tutorial-step { to { transform: translateX(4px); } }
+  @keyframes tutorial-flame { to { visibility: hidden; } }
+  @media (prefers-reduced-motion: reduce) { #first-descent-tutorial .tutorial-miner, #first-descent-tutorial .tutorial-flame { animation: none; } }
 </style>
 </head>
 <body>
@@ -295,6 +309,40 @@
     <button type="button" data-action="right" aria-label="Mover a la derecha" aria-pressed="false"><b aria-hidden="true">▶</b><span>DERECHA</span></button>
     <button type="button" data-action="jet" aria-label="Activar el jetpack" aria-pressed="false"><b aria-hidden="true">▲</b><span>JETPACK</span></button>
   </nav>
+  <!-- Abrir con showModal() solo con la partida pausada; reanudar al cerrar. -->
+  <dialog id="first-descent-tutorial" role="dialog" aria-modal="true" aria-labelledby="first-descent-tutorial-title">
+    <h2 id="first-descent-tutorial-title" tabindex="-1" autofocus>Tu primer descenso</h2>
+    <svg class="tutorial-art" viewBox="0 0 112 44" aria-hidden="true" focusable="false">
+      <rect width="112" height="44" fill="var(--bgMine)"/>
+      <path d="M0 34h42v10H0zm69 0h43v10H69z" fill="var(--earth2)"/>
+      <path d="M0 34h42v2H0zm69 0h43v2H69z" fill="var(--earth4)"/>
+      <!-- Veta y enemigo: solo elementos que ya aparecen en el primer descenso. -->
+      <path d="M12 37h4v-2h4v2h3v5H12z" fill="var(--copper2)"/>
+      <path d="M16 36h3v2h-3z" fill="var(--copper3)"/>
+      <path d="M80 28h2v-2h10v2h2v6H80z" fill="var(--void)"/>
+      <path d="M82 28h10v4H82z" fill="var(--teal)"/>
+      <path d="M83 29h2v2h-2zm6 0h2v2h-2z" fill="var(--white)"/>
+      <path d="M55 3h2v6h3l-4 4-4-4h3z" fill="var(--white)"/>
+      <g class="tutorial-miner">
+        <path class="tutorial-flame" d="M49 28h4v4h-1v3h-2v-3h-1z" fill="var(--lava3)"/>
+        <path d="M49 12h8v2h2v4H47v-4h2z" fill="var(--void)"/>
+        <path d="M49 13h8v3h-8z" fill="var(--yellow)"/>
+        <path d="M56 15h3v2h-3z" fill="var(--white)"/>
+        <path d="M49 18h8v5h-8z" fill="var(--skin)"/>
+        <path d="M55 19h2v2h-2z" fill="var(--void)"/>
+        <path d="M48 23h10v7H48z" fill="var(--void)"/>
+        <path d="M49 24h8v4h-8z" fill="var(--teal)"/>
+        <path d="M50 29h3v3h-3zm5 0h3v3h-3z" fill="var(--earth4)"/>
+      </g>
+    </svg>
+    <ul>
+      <li><strong>Mover:</strong> flechas izquierda y derecha o A y D; en táctil, los botones de izquierda y derecha.</li>
+      <li><strong>Jetpack:</strong> mantén arriba, W o espacio, o el botón táctil. Consume aire.</li>
+      <li><strong>Picar:</strong> quédate quieto sobre una veta.</li>
+      <li><strong>Enemigos:</strong> véncelos cayendo encima.</li>
+    </ul>
+    <button type="button" id="first-descent-tutorial-play">Cerrar y jugar</button>
+  </dialog>
   <section id="menu" tabindex="-1" aria-label="Menú">
     <h1>EL POZO</h1>
     <canvas id="title" width="140" height="90" role="img" aria-label="Minero con casco"></canvas>

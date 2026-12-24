@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import {
   canPlay, canPlayDaily, canStartDaily, campaignRunUsed, campaignStartPolicy, dailySeed, dayKey,
   nextRunAt, parseSave, rankedReplayPending, reconcileCampaignTicket, seedFor, shownMark, startDaily, startRun, utcDayKey,
+  localCampaignRemaining, rankedCampaignRemaining, campaignRemainingText,
 } from '../src/save.js';
 import { UPGRADES } from '../src/game.js';
 import { preparePendingRankedFixture } from './ranked-ui-fixture.js';
@@ -26,6 +27,7 @@ for (const linked of [false, true]) {
     const context = vm.createContext({
       Date: FixedDate, canPlay, canPlayDaily, canStartDaily, campaignRunUsed, campaignStartPolicy, dailySeed, dayKey,
       nextRunAt, parseSave, rankedReplayPending, reconcileCampaignTicket, seedFor, shownMark, startDaily, startRun,
+      localCampaignRemaining, rankedCampaignRemaining, campaignRemainingText,
       utcDayKey: date => date ? utcDayKey(date) : today, UPGRADES,
       $: getElement, document: { querySelectorAll: () => marks }, API_URL: 'https://example.invalid',
       DAILY_LIMIT: true, challengeIcons: ['open', 'wait'], MAX_REPLAY_FRAMES: 18000,
@@ -63,6 +65,7 @@ for (const linked of [false, true]) {
     vm.runInContext('game = null; showMenu()', context);
     assert.equal(getElement('#start').disabled, false, 'la recuperación online sigue disponible');
     assert.match(getElement('#start').textContent, /límite local alcanzado/i);
+    assert.doesNotMatch(getElement('#start').textContent, /\d descensos? restantes?/);
     await getElement('#start').onclick();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(save.runs, 1);

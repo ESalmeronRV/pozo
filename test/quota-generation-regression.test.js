@@ -166,7 +166,7 @@ test('un sondeo agotado no aplica respuestas a otra sesión y reintenta con lím
   now += 1000;
   await vm.runInContext('refreshCampaignStatusAtUtcChange()', context);
   assert.equal(calls, 2);
-  now += 30_000;
+  now += 120_000;
   const third = vm.runInContext('refreshCampaignStatusAtUtcChange()', context);
   assert.equal(calls, 3);
   resolveStatus({ mode: 'campaign', day, generation: 1, used: false, attempts: 0, limit: 3 });
@@ -203,7 +203,7 @@ test('un sondeo sin respuesta vence, permite reintentar y descarta la respuesta 
   const finished = await Promise.race([pending.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 80))]);
   assert.equal(finished, true, 'la consulta no debe quedar pendiente indefinidamente');
   assert.equal(firstSignal.aborted, true);
-  now += 30_001;
+  now += 120_001;
   await vm.runInContext('refreshCampaignStatusAtUtcChange()', context);
   assert.equal(calls, 2);
   late(new Response(JSON.stringify({ mode: 'campaign', day, generation: 1, used: false, attempts: 0, limit: 3 })));

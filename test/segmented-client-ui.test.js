@@ -27,6 +27,7 @@ test('the game records keyboard or touch input before stepping and pauses when s
   savePendingRanked(storage, record);
   const game = createGame(config.seed, config.levels, config.relics, config);
   const context = vm.createContext({
+    tutorialPaused: false,
     initialGame: game, initialRun: { protocol: 2, record, accountId: 'a', session: 0 },
     credentialStorage: storage, appendSegmentedInput, STEP, step, stepRanked, bossAwake, doorNear,
     readInput: () => input, currentCloudSession: () => true,
@@ -65,6 +66,7 @@ test('a network failure does not pause a descent while inputs can still be store
   savePendingRanked(storage, record);
   const game = restoreSegmentedRankedGame('campaign', config, null, record.inputs);
   const context = vm.createContext({
+    tutorialPaused: false,
     initialGame: game, initialRun: { protocol: 2, record, accountId: 'a', session: 0 },
     credentialStorage: storage, appendSegmentedInput, STEP, step, stepRanked, bossAwake, doorNear,
     RANKED_BLOCK_FRAMES: 125, readInput: () => ({ left: true }), currentCloudSession: () => true,
@@ -107,6 +109,7 @@ function storageFailureHarness(failure) {
   const game = restoreSegmentedRankedGame('campaign', config, null, record.inputs);
   const paragraph = {}, overlay = { hidden: true, querySelector: () => paragraph };
   const context = vm.createContext({
+    tutorialPaused: false,
     initialGame: game, initialRun: { protocol: 2, record, runId: record.runId, accountId: 'a', session: 0 },
     credentialStorage: storage, appendSegmentedInput, syncRankedSegment, rankedNoticeShouldClear,
     STEP, step, stepRanked, bossAwake, doorNear, RANKED_BLOCK_FRAMES: 125,
@@ -190,6 +193,7 @@ for (const inflight of [false, true]) test(`quota recovery tests the next input 
   limit = value.length;
   const game = restoreSegmentedRankedGame('campaign', config, null, record.inputs);
   const context = vm.createContext({
+    tutorialPaused: false,
     initialGame: game, initialRun: { protocol: 2, record, accountId: 'a', session: 0 },
     credentialStorage: storage, appendSegmentedInput, STEP, step, stepRanked, bossAwake, doorNear,
     readInput: () => ({ left: true }), currentCloudSession: () => true,
@@ -232,6 +236,7 @@ test('returning from the menu keeps the recovered descent paused until an input 
   const context = vm.createContext({
     run, $: () => ({ addEventListener: (event, fn) => { handler = fn; } }),
     retryRankedForAccount: async () => {}, currentCloudSession: () => true,
+    claimRankedFirstDescent: () => false,
     restoreSegmentedRankedGame: () => ({ over: false }), createWatcher: () => ({}),
     setRankedRetry() {}, enter: () => { entered = true; }, rankedLiveNotice: text => { notice = text; },
   });
@@ -295,7 +300,7 @@ test('a forged locally persisted outcome is not shown or discarded', async () =>
 test('space activates the pause-menu button without moving the miner', () => {
   const keydown = source.slice(source.indexOf("addEventListener('keydown'"), source.indexOf("addEventListener('keyup'"));
   let handler, prevented = false;
-  const context = vm.createContext({ addEventListener: (name, fn) => { handler = fn; } });
+  const context = vm.createContext({ tutorialPaused: false, addEventListener: (name, fn) => { handler = fn; } });
   vm.runInContext(`const KEYS = { Space: 'jet' }, keys = new Set();
     let game = {}, ending = null, dying = null, marking = null, held = false;
     const onSound = e => Boolean(e.target.closest?.('#sound'));

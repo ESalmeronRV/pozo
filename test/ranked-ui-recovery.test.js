@@ -25,6 +25,7 @@ test('gameplay persists each input before advancing and pauses on storage failur
   savePendingRanked(storage, run);
   const game = createGame(config.seed, config.levels, config.relics, config);
   const context = vm.createContext({
+    tutorialPaused: false,
     initialGame: game, initialRun: { ...run }, credentialStorage: storage, savePendingRanked,
     STEP, step, stepRanked, bossAwake, doorNear, readInput: () => ({ left: true }),
     setOnlineStatus: text => { message = text; }, setScene() {}, setDoor() {}, draw() {},
