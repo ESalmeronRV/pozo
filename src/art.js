@@ -920,6 +920,46 @@ export const helmet = (marks, slain) => paint(56, 36, ({ rect, line, c }) => {
   for (let i = 0; i < visibleMarks(marks); i++) line(...markLine(i), P.earth1);
 });
 
+// Retrato del menú, debajo del casco compartido con la pantalla de rayas.
+// Se prepara una sola vez; el casco se superpone con las rayas del guardado.
+export const TITLE_MINER = paint(140, 90, ({ rect }) => {
+  rect(0, 0, 140, 90, P.bgMine);
+  // Cabeza y orejas.
+  rect(48, 25, 44, 28, P.void);
+  rect(45, 33, 5, 12, P.void);
+  rect(90, 33, 5, 12, P.void);
+  rect(47, 35, 4, 8, P.skin);
+  rect(89, 35, 4, 8, P.skin);
+  rect(50, 27, 40, 23, P.skin);
+  rect(53, 48, 34, 5, P.skin);
+  rect(50, 27, 5, 19, P.earth4);
+  rect(57, 37, 4, 4, P.void);
+  rect(79, 37, 4, 4, P.void);
+  rect(64, 45, 12, 2, P.earth2);
+  // Traje, tirantes y mochila.
+  rect(42, 52, 56, 25, P.void);
+  rect(38, 57, 6, 18, P.void);
+  rect(96, 57, 6, 18, P.void);
+  rect(40, 59, 5, 13, P.tealDark);
+  rect(95, 59, 5, 13, P.tealDark);
+  rect(44, 54, 52, 21, P.tealDark);
+  rect(49, 54, 42, 17, P.teal);
+  rect(56, 54, 6, 17, P.earth4);
+  rect(78, 54, 6, 17, P.earth4);
+  rect(62, 59, 16, 8, P.void);
+  rect(64, 61, 12, 4, P.lava3);
+  rect(44, 65, 8, 10, P.skin);
+  rect(88, 65, 8, 10, P.skin);
+  // Pantalón y botas.
+  rect(50, 75, 40, 12, P.void);
+  rect(52, 75, 15, 9, P.tealDark);
+  rect(73, 75, 15, 9, P.tealDark);
+  rect(47, 83, 21, 6, P.void);
+  rect(72, 83, 21, 6, P.void);
+  rect(49, 84, 17, 3, P.earth2);
+  rect(74, 84, 17, 3, P.earth2);
+});
+
 // --- La puerta de los Hondos (180x240): piedra labrada y luz fría, nada del rojo del Infierno ---
 // Las 20 primeras filas son el piso que se pisa; debajo ya no hay pozo.
 const RUNES = [
