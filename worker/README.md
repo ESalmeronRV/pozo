@@ -34,16 +34,15 @@ periodically purge older rows with
 
 Deploy `worker/index.js` with its relative imports and the `src/` directory
 available to the bundler. No deployment, account, or secret is included here.
-Public rankings remain disabled. Ranked endpoints are disabled unless the
-Worker variable `RANKED_ENABLED` is exactly `true`. Keep it unset or `false`
-until advanced cases have been measured on the intended Cloudflare plan and
-its CPU budget confirmed; this repository does not enable it.
+Public ranking is enabled in the production Worker. Ranked endpoints are
+disabled unless the Worker variable `RANKED_ENABLED` is exactly `true`. Actual
+Cloudflare measurements remain limited, and the Free-plan CPU budget is not
+guaranteed for advanced runs.
 
 The local integration tests use Node's built-in `node:sqlite` module and
 therefore require Node.js 22.5 or later; no database package is installed.
 The browser client implements protocol 2, attempt limits and progress reset.
-Do not enable ranked play until the independent recovery and deployment checks
-are complete.
+Recovery and deployment checks remain important after changes.
 Protocol 1 tickets and the old replay endpoint fail closed; they are not
 migrated. An old client cannot consume a new ticket without explicitly
 requesting protocol 2. This transition assumes isolated new Worker/D1 test
@@ -186,8 +185,7 @@ blocks took 25 requests / about 8.3 s for one campaign and 84 / about 48.5 s
 for one daily run; 125-frame blocks took 22 / about 6.6 s and 70 / about
 24.2 s, respectively. Latency varies. Observed block CPU was about 2–3 ms in
 basic samples; this is not a worst-case bound and does not establish that
-advanced runs fit the Free plan. Public rankings remain disabled: keep
-`RANKED_ENABLED` unset or `false`. A paid plan or explicit CPU-budget
+advanced runs fit the Free plan. A paid plan or explicit CPU-budget
 configuration may be required. The current 125-frame request bound is not a performance guarantee:
 checkpoint serialization, worst-case simulation state and D1 latency have not
 been exhaustively measured on Cloudflare.
@@ -284,10 +282,9 @@ Parallel client requests cannot safely advance the same checkpoint in sequence:
 the CAS makes all but one contend or repeat work. Running multiple blocks in
 one invocation adds CPU; self-chaining still makes requests and needs separate
 validation of platform limits and recovery. Neither is adopted.
-The current candidate is 125 frames; public rankings remain disabled pending
-broader measurements.
+The current candidate is 125 frames; broader measurements remain outstanding.
 
-Before enabling or increasing the bound, use a separately authorized,
+Before increasing the bound, use a separately authorized,
 isolated test Worker and database on the intended plan; do not modify
 production configuration or deploy as part of this benchmark. Use actual
 Worker CPU metrics/logs for first, intermediate and final blocks, including
@@ -301,12 +298,12 @@ As a proposed gate, require zero CPU-limit failures and a measured maximum
 of at most 7 ms for the **whole invocation**, leaving 3 ms of observed margin
 under a 10 ms limit, in addition to a meaningful end-to-end latency reduction.
 Select the sample size and operational risk tolerance before testing; this
-gate is not a worst-case guarantee. Deployment and enablement require a
-separate authorization and decision.
+gate is not a worst-case guarantee. Deployment is a separate operation and is
+not verified here.
 
 ## Anti-cheat limits
 
-If ranked replay is enabled after a Cloudflare CPU measurement, it validates
+When ranked replay is enabled, it validates
 the submitted inputs against server-issued parameters. That still is not a
 complete bot or collusion defense: a player can automate legal inputs, inspect
 the open-source rules, or create multiple accounts. Account creation is

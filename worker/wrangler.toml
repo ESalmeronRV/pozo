@@ -4,11 +4,11 @@ compatibility_date = "2026-12-23"
 workers_dev = true
 
 [vars]
-ALLOWED_ORIGINS = ""
-RANKED_ENABLED = "false"
+ALLOWED_ORIGINS = "https://esalmeronrv.github.io"
+RANKED_ENABLED = "true"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "el-pozo"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "40a17934-5ffd-4714-8937-454a94818a67"
 migrations_dir = "migrations"

@@ -16,7 +16,7 @@ Hay cinco dones permanentes: Segundo aliento, Rompecorazas, Ancla, Montacargas y
 Se desbloquea al cruzar la puerta por primera vez. Es un descenso aparte para competir por profundidad: cada día UTC, el mismo pozo y el mismo equipo (nivel 10) para todos, un solo intento y sin jefe. No da nada ni gasta los intentos normales; se guardan la mejor marca de hoy y la de siempre.
 
 ## Jugar en local
-`npm start` y abre http://localhost:8000. Desde un móvil en la misma red, usa la IP del ordenador. Necesita Python 3; no hay nada que instalar.
+`npm start` y abre http://localhost:8000. Desde un móvil en la misma red, usa la IP del ordenador. Necesita Python 3; no hay nada que instalar. En `localhost`, `127.0.0.1` y `[::1]` se usa el Worker local (`http://127.0.0.1:8787`); con otros nombres o IP se usa la API pública, sujeta a CORS.
 
 - Teclado: flechas o A/D para moverse; arriba, W o espacio para el jetpack.
 - Táctil: usa los botones inferiores para moverte y activar el jetpack.
@@ -28,7 +28,7 @@ El menú permite reiniciar la partida con confirmación. El reinicio borra el pr
 
 ## Publicar
 
-Es una web estática: sirve la carpeta tal cual, por ejemplo con GitHub Pages. Las funciones online necesitan una API configurada; la clasificación pública permanece desactivada.
+Es una web estática: sirve la carpeta tal cual, por ejemplo con GitHub Pages. La web pública usa `https://el-pozo-api.el-pozo-api.workers.dev` y la clasificación está activada.
 
 ### Cuenta, guardado en nube y leaderboard
 
@@ -42,10 +42,10 @@ La API está en `worker/` y usa Cloudflare Workers + D1. Para configurarla:
    `npx wrangler d1 migrations apply DB --local --config worker/wrangler.toml`
    `npx wrangler d1 migrations apply DB --remote --config worker/wrangler.toml`
 3. Configura `ALLOWED_ORIGINS` con el origen exacto del sitio (sin ruta; por ejemplo `https://esalmeronrv.github.io`) en `worker/wrangler.toml`. Define además el secreto `IP_HASH_SECRET` con al menos 32 bytes mediante `npx wrangler secret put IP_HASH_SECRET --config worker/wrangler.toml`; créalo en un gestor de secretos o localmente y no lo subas al repositorio.
-4. Despliega con `npx wrangler deploy --config worker/wrangler.toml`. Copia el origen `workers.dev` que indique Wrangler en `src/cloud-config.js` como `API_URL` y vuelve a publicar el sitio estático.
-5. Mantén `RANKED_ENABLED = "false"`: la clasificación pública está desactivada y requiere más mediciones antes de considerar su habilitación.
+4. Despliega con `npx wrangler deploy --config worker/wrangler.toml`. Si usas otro Worker, actualiza su origen público en `src/cloud-config.js` y vuelve a publicar el sitio estático.
+5. La clasificación requiere `RANKED_ENABLED = "true"` y comprobaciones operativas en el Worker desplegado.
 
-El candidato actual verifica hasta 125 fotogramas por petición. En pruebas reales de Cloudflare, con bloques de 100 se observaron 25 peticiones en unos 8,3 s para una campaña y 84 en unos 48,5 s para un reto; con 125, 22 en unos 6,6 s y 70 en unos 24,2 s, respectivamente. Las latencias varían. El CPU observado por bloque fue de unos 2–3 ms en muestras básicas: no basta para asegurar que las partidas avanzadas cumplan el límite del plan Free. La clasificación pública sigue desactivada. Consulta [worker/README.md](worker/README.md) para el contrato, las migraciones y los límites.
+El candidato actual verifica hasta 125 fotogramas por petición. En pruebas reales de Cloudflare, con bloques de 100 se observaron 25 peticiones en unos 8,3 s para una campaña y 84 en unos 48,5 s para un reto; con 125, 22 en unos 6,6 s y 70 en unos 24,2 s, respectivamente. Las latencias varían. El CPU observado por bloque fue de unos 2–3 ms en muestras básicas: las mediciones reales siguen siendo limitadas y no garantizan que las partidas avanzadas cumplan el límite del plan Free. Consulta [worker/README.md](worker/README.md) para el contrato, las migraciones y los límites.
 
 El cliente de campaña usa segmentos del protocolo 2: guarda cada entrada antes de avanzar y conserva el bloque enviado hasta guardar juntos el nuevo cursor, el punto de control y la cola restante. Si falla la red, sigue mientras haya espacio; si el navegador no puede guardar, pausa el descenso y permite volver al menú. Al recargar se exige confirmar la misma cuenta. El navegador debe admitir Web Locks para impedir descensos simultáneos en varias pestañas. Si otro dispositivo avanzó de forma incompatible, se pausa sin fusionar ni borrar las entradas y se puede guardar una copia local para resolverlo. El resultado solo se acepta tras confirmarlo con el servidor. Los tickets de protocolo anterior no se migran. No hay un límite global de fotogramas, pero el almacenamiento del navegador y D1 son finitos; perder los datos del dispositivo impide recuperar entradas no enviadas.
 
